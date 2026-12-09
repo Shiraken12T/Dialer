@@ -1,0 +1,865 @@
+package dev.shiraken.aura.telecom
+
+import android.app.KeyguardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.PowerManager
+import android.telecom.CallAudioState
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.shiraken.aura.core.design.ActionBubble
+import dev.shiraken.aura.core.design.Aura
+import dev.shiraken.aura.core.design.AuraIcons
+import dev.shiraken.aura.core.design.AuraSheet
+import dev.shiraken.aura.core.design.Avatar
+import dev.shiraken.aura.core.design.OverlayRoot
+import dev.shiraken.aura.core.design.GlassBackdrop
+import dev.shiraken.aura.core.design.glass
+import dev.shiraken.aura.core.design.glassSource
+import dev.shiraken.aura.core.design.rememberGlassBackdrop
+import dev.shiraken.aura.core.design.Icon
+import dev.shiraken.aura.core.design.SettingRow
+import dev.shiraken.aura.core.design.Txt
+import dev.shiraken.aura.core.design.pressable
+import dev.shiraken.aura.core.util.Format
+import dev.shiraken.aura.core.util.KeyFeedback
+import dev.shiraken.aura.core.util.PhoneFormat
+import dev.shiraken.aura.ui.AppThemed
+import dev.shiraken.aura.ui.dialer.Keypad
+import kotlinx.coroutines.delay
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.input.ImeAction
+import dev.shiraken.aura.container
+import dev.shiraken.aura.core.design.AuraTextField
+import dev.shiraken.aura.core.design.IconButton
+import dev.shiraken.aura.core.design.Overlay
+import dev.shiraken.aura.core.design.Reveal
+import dev.shiraken.aura.core.design.backdropBlur
+import dev.shiraken.aura.core.design.rootBackdrop
+import dev.shiraken.aura.core.util.T9
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+
+class CallActivity : ComponentActivity() {
+    private var proximity: PowerManager.WakeLock? = null
+    private val startTick = mutableIntStateOf(0)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        val fromIsland = intent?.getBooleanExtra(EXTRA_FROM_ISLAND, false) == true
+        handle(intent)
+        setContent {
+            AppThemed {
+                val calls by CallManager.calls.collectAsStateWithLifecycle()
+                val audio by CallManager.audio.collectAsStateWithLifecycle()
+                val ended by CallManager.ended.collectAsStateWithLifecycle()
+                val active = calls.any { it.phase == CallPhase.ACTIVE }
+                val scope = rememberCoroutineScope()
+                // 1 = full call screen, 0 = shrunk into the island pill.
+                val morph = remember { Animatable(if (fromIsland) 0f else 1f) }
+                LaunchedEffect(startTick.intValue) {
+                    if (morph.value < 1f) morph.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 260f))
+                }
+                LaunchedEffect(active, audio.route) {
+                    setProximity(active && audio.route == CallAudioState.ROUTE_EARPIECE)
+                }
+                LaunchedEffect(calls.isEmpty(), ended) {
+                    if (calls.isEmpty()) {
+                        delay(if (ended != null) 1400 else 300)
+                        if (CallManager.calls.value.isEmpty()) {
+                            CallManager.clearEnded()
+                            finishAndRemoveTask()
+                        }
+                    }
+                }
+                val minimize: () -> Unit = {
+                    if (CallManager.calls.value.isEmpty()) {
+                        finishAndRemoveTask()
+                    } else if (morph.value > 0.5f && !morph.isRunning) {
+                        scope.launch {
+                            minimizedByButton = true
+                            morph.animateTo(0f, spring(dampingRatio = 0.92f, stiffness = 340f))
+                            // Hand over to the island right away instead of waiting for onStop.
+                            visible.value = false
+                            moveTaskToBack(true)
+                        }
+                    }
+                }
+                BackHandler { minimize() }
+                IslandMorph(morph.value) {
+                    OverlayRoot {
+                        dev.shiraken.aura.ui.CallerHost {
+                            CallScreen(calls, audio, ended, onMinimize = minimize)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible.value = true
+        startTick.intValue++
+    }
+
+    override fun onStop() {
+        lastStopAt = System.currentTimeMillis()
+        visible.value = false
+        super.onStop()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent?) {
+        if (intent?.hasExtra(EXTRA_ANSWER) == true) {
+            val answerId = intent.getIntExtra(EXTRA_ANSWER, 0)
+            CallManager.answer(answerId)
+            getSystemService(KeyguardManager::class.java)?.requestDismissKeyguard(this, null)
+            intent.removeExtra(EXTRA_ANSWER)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun setProximity(on: Boolean) {
+        if (on) {
+            if (proximity == null) {
+                val pm = getSystemService(PowerManager::class.java)
+                if (pm?.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK) == true) {
+                    proximity = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "aura:proximity")
+                }
+            }
+            proximity?.takeIf { !it.isHeld }?.acquire(4 * 60 * 60 * 1000L)
+        } else {
+            proximity?.takeIf { it.isHeld }?.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
+        }
+    }
+
+    override fun onDestroy() {
+        setProximity(false)
+        super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_ANSWER = "answer_id"
+        const val EXTRA_FROM_ISLAND = "from_island"
+
+        /** Whether the call screen is on screen; the island hides while it is. */
+        val visible = MutableStateFlow(false)
+
+        /** Set when the screen shrank into the island itself, so the island skips its swallow intro. */
+        @Volatile var minimizedByButton = false
+        @Volatile var lastStopAt = 0L
+
+        fun intent(context: Context): Intent = Intent(context, CallActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+        fun launch(context: Context) {
+            runCatching { context.startActivity(intent(context)) }
+        }
+
+        /** Opens the call screen growing out of the island pill. */
+        fun launchFromIsland(context: Context) {
+            runCatching {
+                context.startActivity(
+                    intent(context).putExtra(EXTRA_FROM_ISLAND, true),
+                    android.app.ActivityOptions.makeCustomAnimation(context, 0, 0).toBundle(),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Draws the call screen's background as a shape that morphs between the full window and the
+ * island pill. At 0 the screen is a black capsule exactly where the island sits, so minimising
+ * reads as the call flowing into the island (and opening it as the island growing back out).
+ */
+@Composable
+private fun IslandMorph(progress: Float, content: @Composable () -> Unit) {
+    val c = Aura.colors
+    val density = LocalDensity.current
+    val statusTop = WindowInsets.statusBars.getTop(density)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .drawBehind {
+                val p = progress.coerceIn(0f, 1.05f)
+                val pillW = IslandGeometry.collapsedWidth.toPx()
+                val pillH = IslandGeometry.collapsedHeight.toPx()
+                val pillTop = IslandGeometry.top(with(density) { statusTop.toDp() }).toPx()
+                val w = androidx.compose.ui.util.lerp(pillW, size.width, p)
+                val h = androidx.compose.ui.util.lerp(pillH, size.height, p)
+                val top = androidx.compose.ui.util.lerp(pillTop, 0f, p)
+                val radius = androidx.compose.ui.util.lerp(pillH / 2f, 0f, p.coerceIn(0f, 1f))
+                drawRoundRect(
+                    color = androidx.compose.ui.graphics.lerp(Color.Black, c.bg, p.coerceIn(0f, 1f)),
+                    topLeft = Offset((size.width - w) / 2f, top),
+                    size = androidx.compose.ui.geometry.Size(w, h),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius),
+                )
+            },
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = ((progress - 0.45f) / 0.55f).coerceIn(0f, 1f)
+                    val s = androidx.compose.ui.util.lerp(0.82f, 1f, progress.coerceIn(0f, 1f))
+                    scaleX = s; scaleY = s
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                },
+        ) { content() }
+    }
+}
+
+@Composable
+private fun CallScreen(calls: List<CallUi>, audio: AudioUi, ended: CallUi?, onMinimize: () -> Unit) {
+    val c = Aura.colors
+    val motion = Aura.motion
+    val context = LocalContext.current
+    val primary = CallManager.primary(calls) ?: ended ?: return
+    val others = calls.filter { it.id != primary.id }
+    var showKeypad by remember { mutableStateOf(false) }
+    var showRoutes by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    val recording by CallRecorder.state.collectAsStateWithLifecycle()
+    val backdrop = rememberGlassBackdrop()
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) CallRecorder.start(context, primary)
+        else android.widget.Toast.makeText(context, "Microphone access is needed to record", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    val onRecord: () -> Unit = {
+        if (recording != null) CallRecorder.stop(context)
+        else if (CallRecorder.hasPermission(context)) CallRecorder.start(context, primary)
+        else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(c.bg),
+    ) {
+        AmbientGlow(primary.phase, Modifier.glassSource(backdrop))
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (primary.phase != CallPhase.ENDED) {
+                    IconButton(AuraIcons.ChevronDown, onClick = onMinimize, description = "Minimise", background = c.surface.copy(alpha = 0.6f), size = 40.dp, iconSize = 20.dp)
+                }
+                Spacer(Modifier.weight(1f))
+                Reveal(recording != null && recording?.callId == primary.id) {
+                    recording?.let { RecordingChip(it) }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            AnimatedVisibility(others.isNotEmpty()) {
+                others.firstOrNull()?.let { other ->
+                    HeldBanner(
+                        other, backdrop,
+                        canMerge = primary.canMerge && other.phase != CallPhase.INCOMING,
+                        onSwap = { CallManager.swap(primary.id) },
+                        onMerge = { CallManager.merge(primary.id) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(if (showKeypad) 4.dp else 16.dp))
+            CallerHeader(primary, compact = showKeypad || others.isNotEmpty(), tiny = showKeypad)
+            // Always keep air between the caller and the controls, even on short screens.
+            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.weight(1f))
+            AnimatedContent(
+                targetState = when {
+                    primary.phase == CallPhase.ENDED -> 0
+                    primary.phase == CallPhase.INCOMING -> 1
+                    showKeypad -> 2
+                    else -> 3
+                },
+                transitionSpec = {
+                    (fadeIn(motion.soft()) + slideInVertically(motion.soft<IntOffset>()) { it / 6 }) togetherWith
+                        (fadeOut(motion.quick()) + slideOutVertically(motion.quick<IntOffset>()) { it / 8 })
+                },
+                label = "callBody",
+            ) { mode ->
+                when (mode) {
+                    0 -> Txt(primary.disconnectReason ?: "Call ended", style = Aura.type.subtitle, color = c.textMuted, modifier = Modifier.padding(bottom = 80.dp))
+                    1 -> IncomingControls(primary)
+                    2 -> InCallKeypad(primary, onClose = { showKeypad = false })
+                    else -> ActiveControls(
+                        primary, audio, backdrop,
+                        recording = recording?.callId == primary.id,
+                        onKeypad = { showKeypad = true },
+                        onAddCall = { adding = true },
+                        onRecord = onRecord,
+                        onRoute = {
+                            if (audio.hasBluetooth) showRoutes = true
+                            else CallManager.setRoute(if (audio.speaker) CallAudioState.ROUTE_WIRED_OR_EARPIECE else CallAudioState.ROUTE_SPEAKER)
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+
+    if (adding) AddCallPanel(onClose = { adding = false })
+
+    if (showRoutes) {
+        AuraSheet(onDismiss = { showRoutes = false }, title = "Audio output") { dismiss ->
+            val options = buildList {
+                add(Triple("Phone", AuraIcons.Earpiece, CallAudioState.ROUTE_WIRED_OR_EARPIECE))
+                add(Triple("Speaker", AuraIcons.Speaker, CallAudioState.ROUTE_SPEAKER))
+                if (audio.hasBluetooth) add(Triple(audio.bluetoothName ?: "Bluetooth", AuraIcons.Bluetooth, CallAudioState.ROUTE_BLUETOOTH))
+            }
+            options.forEach { (label, icon, route) ->
+                val selected = audio.route == route || (route == CallAudioState.ROUTE_WIRED_OR_EARPIECE && (audio.route == CallAudioState.ROUTE_EARPIECE || audio.route == CallAudioState.ROUTE_WIRED_HEADSET))
+                SettingRow(label, icon = icon, onClick = { CallManager.setRoute(route); dismiss() }, trailing = { if (selected) Icon(AuraIcons.Check, tint = c.accent) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun AmbientGlow(phase: CallPhase, modifier: Modifier = Modifier) {
+    val c = Aura.colors
+    val motion = Aura.motion
+    val color = when (phase) {
+        CallPhase.INCOMING -> c.success
+        CallPhase.ENDED, CallPhase.ENDING -> c.danger
+        else -> c.accent
+    }
+    // Animated values are read only in the draw phase, so the glow never recomposes.
+    val driftState = if (motion.rich) {
+        rememberInfiniteTransition(label = "glow")
+            .animateFloat(0f, 1f, infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Reverse), label = "drift")
+    } else null
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(c.bg)
+            .drawBehind {
+                val drift = driftState?.value ?: 0.5f
+                val center = Offset(size.width * (0.3f + 0.4f * drift), size.height * 0.28f)
+                drawRect(Brush.radialGradient(listOf(color.copy(alpha = if (c.isDark) 0.28f else 0.18f), Color.Transparent), center, size.width * 0.9f))
+                val center2 = Offset(size.width * (0.8f - 0.5f * drift), size.height * 0.85f)
+                drawRect(Brush.radialGradient(listOf(c.accent.copy(alpha = 0.12f), Color.Transparent), center2, size.width * 0.8f))
+            },
+    )
+}
+
+@Composable
+private fun CallerHeader(call: CallUi, compact: Boolean, tiny: Boolean = false) {
+    val c = Aura.colors
+    val motion = Aura.motion
+    val context = LocalContext.current
+    val ringing = call.phase == CallPhase.INCOMING || call.phase == CallPhase.DIALING
+    val pulseState = if (ringing && motion.enabled) {
+        rememberInfiniteTransition(label = "pulse").animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "p")
+    } else null
+    val avatarSize = when {
+        tiny -> 56.dp
+        compact -> 88.dp
+        else -> 120.dp
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(avatarSize + if (ringing) 64.dp else 16.dp)) {
+            if (ringing) {
+                listOf(0f, 0.5f).forEach { offset ->
+                    Box(
+                        Modifier
+                            .size(avatarSize)
+                            .graphicsLayer {
+                                val p = ((pulseState?.value ?: 0f) + offset) % 1f
+                                scaleX = 1f + p * 0.5f; scaleY = 1f + p * 0.5f; alpha = (1f - p) * 0.5f }
+                            .clip(CircleShape)
+                            .background(c.accent),
+                    )
+                }
+            }
+            if (call.isConference && call.members.isNotEmpty()) {
+                MemberCluster(call.members, avatarSize)
+            } else {
+                Avatar(call.name, call.photoUri, size = avatarSize, seed = call.name ?: call.number)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Txt(call.title, style = if (compact) Aura.type.title else Aura.type.headline, align = TextAlign.Center, maxLines = 2)
+        if (call.name != null && call.number.isNotBlank() && !call.isConference && !tiny) {
+            Spacer(Modifier.height(4.dp))
+            Txt(PhoneFormat.format(context, call.number), style = Aura.type.body, color = c.textMuted)
+        }
+        if (call.isConference && call.members.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            ConferenceMembers(call)
+        }
+        Spacer(Modifier.height(if (tiny) 8.dp else 12.dp))
+        CallStatus(call)
+    }
+}
+
+@Composable
+private fun CallStatus(call: CallUi) {
+    val c = Aura.colors
+    val elapsed by produceState(0L, call.connectedAt, call.phase) {
+        while (call.phase == CallPhase.ACTIVE && call.connectedAt > 0) {
+            value = (System.currentTimeMillis() - call.connectedAt) / 1000
+            delay(1000 - (System.currentTimeMillis() - call.connectedAt) % 1000)
+        }
+    }
+    val (text, color) = when (call.phase) {
+        CallPhase.INCOMING -> "Incoming call" to c.success
+        CallPhase.DIALING -> "Calling…" to c.textMuted
+        CallPhase.CONNECTING -> "Connecting…" to c.textMuted
+        CallPhase.ACTIVE -> (if (call.connectedAt > 0) Format.duration(elapsed) else "Connected") to c.accent
+        CallPhase.HOLDING -> "On hold" to c.warning
+        CallPhase.ENDING -> "Ending…" to c.danger
+        CallPhase.ENDED -> (if (call.connectedAt > 0) "Ended" else "Call ended") to c.danger
+    }
+    Box(
+        Modifier
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.14f))
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+    ) { Txt(text, style = Aura.type.label, color = color) }
+}
+
+@Composable
+private fun HeldBanner(call: CallUi, backdrop: GlassBackdrop, canMerge: Boolean, onSwap: () -> Unit, onMerge: () -> Unit) {
+    val c = Aura.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .glass(backdrop, RoundedCornerShape(22.dp))
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(call.name, call.photoUri, size = 38.dp, seed = call.name ?: call.number)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Txt(call.title, style = Aura.type.label, maxLines = 1)
+            Txt(
+                when (call.phase) {
+                    CallPhase.HOLDING -> "On hold"
+                    CallPhase.INCOMING -> "Waiting"
+                    CallPhase.DIALING, CallPhase.CONNECTING -> "Calling…"
+                    else -> "Connected"
+                },
+                style = Aura.type.caption, color = c.textMuted,
+            )
+        }
+        if (canMerge) {
+            Chip("Merge", AuraIcons.Merge, onMerge)
+            Spacer(Modifier.width(6.dp))
+        }
+        Chip("Swap", AuraIcons.Swap, onSwap)
+    }
+}
+
+@Composable
+private fun Chip(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    val c = Aura.colors
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .background(c.accentSoft)
+            .pressable(pressedScale = 0.9f, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, tint = c.accent, size = 16.dp)
+        Spacer(Modifier.width(6.dp))
+        Txt(label, style = Aura.type.label, color = c.accent)
+    }
+}
+
+@Composable
+private fun RecordingChip(rec: CallRecorder.Active) {
+    val c = Aura.colors
+    val elapsed by produceState(0L, rec.startedAt) {
+        while (true) {
+            value = (System.currentTimeMillis() - rec.startedAt) / 1000
+            delay(1000)
+        }
+    }
+    val blink = rememberInfiniteTransition(label = "rec").animateFloat(1f, 0.25f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "blink")
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .background(c.dangerSoft)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).graphicsLayer { alpha = blink.value }.clip(CircleShape).background(c.danger))
+        Spacer(Modifier.width(8.dp))
+        Txt("REC ${Format.duration(elapsed)}", style = Aura.type.label, color = c.danger)
+    }
+}
+
+@Composable
+private fun IncomingControls(call: CallUi) {
+    val c = Aura.colors
+    val motion = Aura.motion
+    val bob = if (motion.enabled) {
+        rememberInfiniteTransition(label = "bob").animateFloat(0f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "b")
+    } else null
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 32.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        BigCallButton(AuraIcons.PhoneHangup, "Decline", c.danger) { CallManager.decline(call.id) }
+        BigCallButton(AuraIcons.PhoneFilled, "Answer", c.success, Modifier.graphicsLayer { translationY = -(bob?.value ?: 0f) * 10f }) { CallManager.answer(call.id) }
+    }
+}
+
+@Composable
+private fun BigCallButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier) {
+        Box(
+            Modifier
+                .size(76.dp)
+                .clip(CircleShape)
+                .background(color)
+                .pressable(pressedScale = 0.88f, haptic = true, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, tint = Color.White, size = 32.dp) }
+        Spacer(Modifier.height(10.dp))
+        Txt(label, style = Aura.type.label, color = Aura.colors.textMuted)
+    }
+}
+
+@Composable
+private fun ActiveControls(
+    call: CallUi,
+    audio: AudioUi,
+    backdrop: GlassBackdrop,
+    recording: Boolean,
+    onKeypad: () -> Unit,
+    onAddCall: () -> Unit,
+    onRecord: () -> Unit,
+    onRoute: () -> Unit,
+) {
+    val c = Aura.colors
+    val routeIcon = when (audio.route) {
+        CallAudioState.ROUTE_BLUETOOTH -> AuraIcons.Bluetooth
+        else -> AuraIcons.Speaker
+    }
+    val routeLabel = when (audio.route) {
+        CallAudioState.ROUTE_BLUETOOTH -> "Bluetooth"
+        else -> "Speaker"
+    }
+    val connected = call.phase == CallPhase.ACTIVE || call.phase == CallPhase.HOLDING
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            ActionBubble(if (audio.muted) AuraIcons.MicOff else AuraIcons.Mic, "Mute", { CallManager.setMuted(!audio.muted) }, active = audio.muted, size = 68.dp, backdrop = backdrop)
+            ActionBubble(AuraIcons.Keypad, "Keypad", onKeypad, size = 68.dp, backdrop = backdrop)
+            ActionBubble(routeIcon, routeLabel, onRoute, active = audio.route == CallAudioState.ROUTE_SPEAKER || audio.route == CallAudioState.ROUTE_BLUETOOTH, size = 68.dp, backdrop = backdrop)
+        }
+        Spacer(Modifier.height(22.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            ActionBubble(
+                if (call.phase == CallPhase.HOLDING) AuraIcons.Play else AuraIcons.Pause,
+                if (call.phase == CallPhase.HOLDING) "Resume" else "Hold",
+                { CallManager.toggleHold(call.id) },
+                active = call.phase == CallPhase.HOLDING,
+                enabled = call.canHold || call.phase == CallPhase.HOLDING,
+                size = 68.dp,
+                activeColor = c.warning,
+                backdrop = backdrop,
+            )
+            ActionBubble(AuraIcons.UserPlus, "Add call", onAddCall, enabled = connected, size = 68.dp, backdrop = backdrop)
+            ActionBubble(AuraIcons.Record, if (recording) "Stop" else "Record", onRecord, active = recording, enabled = connected, size = 68.dp, activeColor = c.danger, backdrop = backdrop)
+        }
+        Spacer(Modifier.height(36.dp))
+        EndButton { CallManager.hangup(call.id) }
+    }
+}
+
+@Composable
+private fun EndButton(onClick: () -> Unit) {
+    val c = Aura.colors
+    Box(
+        Modifier
+            .size(width = 120.dp, height = 68.dp)
+            .clip(CircleShape)
+            .background(c.danger)
+            .pressable(pressedScale = 0.9f, haptic = true, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(AuraIcons.PhoneHangup, tint = Color.White, size = 30.dp) }
+}
+
+@Composable
+private fun InCallKeypad(call: CallUi, onClose: () -> Unit) {
+    val c = Aura.colors
+    val context = LocalContext.current
+    val feedback = remember { KeyFeedback(context) }
+    var typed by remember { mutableStateOf("") }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Txt(
+            typed.ifEmpty { " " },
+            style = Aura.type.dialNumber.copy(fontSize = 30.sp, letterSpacing = 2.sp),
+            maxLines = 1,
+            modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
+        )
+        Keypad(
+            onKey = { key ->
+                typed = (typed + key).takeLast(24)
+                feedback.play(key, sound = false, haptic = true)
+                CallManager.dtmf(call.id, key)
+            },
+            onLongKey = null,
+            compact = true,
+        )
+        Spacer(Modifier.height(20.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(76.dp))
+            EndButton { CallManager.hangup(call.id) }
+            Box(Modifier.width(76.dp), contentAlignment = Alignment.Center) {
+                Txt("Hide", style = Aura.type.label, color = c.accent, modifier = Modifier.pressable(onClick = onClose).padding(12.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Dial a second call without leaving the call: search contacts or type a number. The current
+ * call is put on hold by the system (or the simulator) when the new one starts.
+ */
+@Composable
+private fun AddCallPanel(onClose: () -> Unit) {
+    val c = Aura.colors
+    val context = LocalContext.current
+    val caller = dev.shiraken.aura.ui.LocalCaller.current
+    val contacts by remember { context.container.contacts.observeContacts() }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var query by remember { mutableStateOf("") }
+    var pad by remember { mutableStateOf(false) }
+    val feedback = remember { KeyFeedback(context) }
+    DisposableEffect(Unit) { onDispose { feedback.release() } }
+    val results = remember(query, contacts) {
+        val q = query.trim()
+        val digits = q.filter { it.isDigit() }
+        if (q.isEmpty()) contacts.filter { it.phones.isNotEmpty() }.sortedByDescending { it.starred }.take(40)
+        else contacts.filter { ct ->
+            ct.phones.isNotEmpty() && (ct.name.contains(q, ignoreCase = true) ||
+                (digits.length >= 2 && ct.phones.any { it.number.filter(Char::isDigit).contains(digits) }) ||
+                (digits.length >= 2 && digits.length == q.length && T9.matchName(ct.name, digits) != null))
+        }.take(40)
+    }
+    val place: (String) -> Unit = { n -> if (n.isNotBlank()) { caller.call(n); onClose() } }
+
+    Overlay {
+        val appear = remember { MutableTransitionState(false).apply { targetState = true } }
+        BackHandler { onClose() }
+        Box(Modifier.fillMaxSize().backdropBlur(rootBackdrop(), tintAlpha = if (c.isDark) 0.72f else 0.78f)) {
+            AnimatedVisibility(
+                appear,
+                enter = fadeIn(Aura.motion.quick()) + slideInVertically(Aura.motion.soft<IntOffset>()) { it / 5 },
+            ) {
+                Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(AuraIcons.Close, onClick = onClose, description = "Close")
+                        Txt("Add call", style = Aura.type.title, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                        IconButton(if (pad) AuraIcons.Search else AuraIcons.Keypad, onClick = { pad = !pad }, description = if (pad) "Search" else "Keypad")
+                    }
+                    AuraTextField(
+                        query, { query = it.take(40) },
+                        if (pad) "Number" else "Search contacts or type a number",
+                        leading = if (pad) AuraIcons.Hash else AuraIcons.Search,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { place(query) }),
+                        trailing = if (query.isNotEmpty()) ({ IconButton(AuraIcons.Close, onClick = { query = "" }, size = 32.dp, iconSize = 16.dp, tint = c.textMuted) }) else null,
+                    )
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 8.dp)) {
+                        val typed = query.filter { it.isDigit() || it == '+' }
+                        if (typed.length >= 3 && typed.length >= query.trim().length - 1) {
+                            item(key = "raw") {
+                                PickRow(
+                                    title = "Call ${PhoneFormat.format(context, typed)}",
+                                    subtitle = "New number",
+                                    avatar = { Box(Modifier.size(40.dp).clip(CircleShape).background(c.accentSoft), contentAlignment = Alignment.Center) { Icon(AuraIcons.Phone, tint = c.accent, size = 18.dp) } },
+                                    onClick = { place(typed) },
+                                )
+                            }
+                        }
+                        items(results, key = { it.id }) { ct ->
+                            val num = ct.primaryNumber.orEmpty()
+                            PickRow(
+                                title = ct.name,
+                                subtitle = PhoneFormat.format(context, num),
+                                avatar = { Avatar(ct.name, ct.photoUri, size = 40.dp, seed = ct.name) },
+                                onClick = { place(num) },
+                            )
+                        }
+                    }
+                    Reveal(pad) {
+                        Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Keypad(
+                                onKey = { k -> query = (query + k).take(40); feedback.play(k, sound = true, haptic = true) },
+                                onLongKey = { k -> if (k == '0') { query = (query.dropLast(1) + "+").take(40); true } else false },
+                                compact = true,
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Box(
+                                Modifier
+                                    .size(width = 120.dp, height = 60.dp)
+                                    .clip(CircleShape)
+                                    .background(c.success)
+                                    .pressable(pressedScale = 0.9f, haptic = true) { place(query.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }) },
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(AuraIcons.PhoneFilled, tint = Color.White, size = 26.dp) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickRow(title: String, subtitle: String, avatar: @Composable () -> Unit, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressable(pressedScale = 0.985f, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        avatar()
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Txt(title, style = Aura.type.subtitle, maxLines = 1)
+            Txt(subtitle, style = Aura.type.caption, color = Aura.colors.textMuted, maxLines = 1)
+        }
+        Icon(AuraIcons.PhoneFilled, tint = Aura.colors.success, size = 18.dp)
+    }
+}
+
+/** Overlapping avatars and names of everyone in a conference. */
+@Composable
+private fun ConferenceMembers(call: CallUi) {
+    val c = Aura.colors
+    Txt(
+        call.members.joinToString(" · ") { it.title.substringBefore(' ') },
+        style = Aura.type.caption, color = c.textMuted, maxLines = 2, align = TextAlign.Center,
+    )
+}
+
+/** Conference avatar: every member's photo arranged in a ring, each popping in with a bounce. */
+@Composable
+private fun MemberCluster(members: List<Member>, size: androidx.compose.ui.unit.Dp) {
+    val shown = members.take(5)
+    val n = shown.size
+    val each = when (n) { 1 -> size; 2 -> size * 0.62f; 3 -> size * 0.56f; else -> size * 0.5f }
+    val radius = if (n == 1) 0f else (size - each).value / 2f
+    val ring = Aura.colors.bg
+    Box(Modifier.size(size)) {
+        shown.forEachIndexed { i, m ->
+            val pop = remember(m.number) { Animatable(0f) }
+            LaunchedEffect(m.number) {
+                delay(i * 70L)
+                pop.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 420f))
+            }
+            val angle = Math.toRadians(-90.0 + i * 360.0 / n.coerceAtLeast(1))
+            val dx = (radius * kotlin.math.cos(angle)).toFloat()
+            val dy = (radius * kotlin.math.sin(angle)).toFloat()
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .graphicsLayer {
+                        translationX = dx.dp.toPx(); translationY = dy.dp.toPx()
+                        scaleX = pop.value; scaleY = pop.value
+                    }
+                    .size(each)
+                    .clip(CircleShape)
+                    .background(ring)
+                    .padding(2.dp),
+            ) { Avatar(m.name, m.photoUri, size = each - 4.dp, seed = m.name ?: m.number) }
+        }
+    }
+}

@@ -1,0 +1,320 @@
+package dev.shiraken.aura.ui.recents
+
+import dev.shiraken.aura.core.design.glideFling
+import dev.shiraken.aura.core.design.bounceScroll
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.shiraken.aura.core.design.Aura
+import dev.shiraken.aura.core.design.AuraButton
+import dev.shiraken.aura.core.design.AuraDialog
+import dev.shiraken.aura.core.design.AuraIcons
+import dev.shiraken.aura.core.design.AuraSheet
+import dev.shiraken.aura.core.design.Avatar
+import dev.shiraken.aura.core.design.ButtonStyle
+import dev.shiraken.aura.core.design.Chip
+import dev.shiraken.aura.core.design.EmptyState
+import dev.shiraken.aura.core.design.Icon
+import dev.shiraken.aura.core.design.IconButton
+import dev.shiraken.aura.core.design.SettingRow
+import dev.shiraken.aura.core.design.Txt
+import dev.shiraken.aura.core.design.pressable
+import dev.shiraken.aura.core.util.Format
+import dev.shiraken.aura.core.util.PhoneFormat
+import dev.shiraken.aura.data.CallGroup
+import dev.shiraken.aura.data.CallType
+import dev.shiraken.aura.data.Contact
+import dev.shiraken.aura.ui.Actions
+import dev.shiraken.aura.ui.AppViewModel
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private enum class Filter(val label: String) { ALL("All"), MISSED("Missed"), INCOMING("Incoming"), OUTGOING("Outgoing") }
+
+@Composable
+fun CallTypeIcon(type: CallType, modifier: Modifier = Modifier) {
+    val c = Aura.colors
+    val (icon, tint) = when (type) {
+        CallType.INCOMING -> AuraIcons.ArrowIn to c.success
+        CallType.OUTGOING -> AuraIcons.ArrowOut to c.accent
+        CallType.MISSED -> AuraIcons.ArrowIn to c.danger
+        CallType.REJECTED -> AuraIcons.Close to c.danger
+        CallType.BLOCKED -> AuraIcons.Block to c.textMuted
+        CallType.VOICEMAIL -> AuraIcons.Voicemail to c.accent
+    }
+    Icon(icon, tint = tint, size = 14.dp, modifier = modifier)
+}
+
+fun CallType.label(): String = when (this) {
+    CallType.INCOMING -> "Incoming"
+    CallType.OUTGOING -> "Outgoing"
+    CallType.MISSED -> "Missed"
+    CallType.REJECTED -> "Declined"
+    CallType.BLOCKED -> "Blocked"
+    CallType.VOICEMAIL -> "Voicemail"
+}
+
+@Composable
+fun RecentsPage(
+    vm: AppViewModel,
+    contentPadding: PaddingValues,
+    onOpenContact: (Long) -> Unit,
+    onOpenNumber: (String) -> Unit,
+    onCall: (String) -> Unit,
+    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+) {
+    val groups by vm.groupedCalls.collectAsStateWithLifecycle()
+    val contacts by vm.contacts.collectAsStateWithLifecycle()
+    var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
+    var menuFor by remember { mutableStateOf<CallGroup?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val motion = Aura.motion
+
+    // Map numbers to saved contacts so rows can open the contact card.
+    val byNumber = remember(contacts) {
+        val m = HashMap<String, Contact>()
+        contacts.forEach { ct -> ct.phones.forEach { p -> m[PhoneFormat.normalize(p.number).takeLast(9)] = ct } }
+        m
+    }
+    fun contactFor(number: String): Contact? = byNumber[PhoneFormat.normalize(number).takeLast(9)]
+
+    val filtered = remember(groups, filter) {
+        when (filter) {
+            Filter.ALL -> groups
+            Filter.MISSED -> groups.filter { it.latest.type == CallType.MISSED || it.latest.type == CallType.REJECTED }
+            Filter.INCOMING -> groups.filter { it.latest.type == CallType.INCOMING }
+            Filter.OUTGOING -> groups.filter { it.latest.type == CallType.OUTGOING }
+        }
+    }
+    val sections = remember(filtered) { filtered.groupBy { Format.dayKey(it.latest.date) }.entries.toList() }
+
+    LazyColumn(Modifier.fillMaxSize().bounceScroll(), state = listState, contentPadding = contentPadding, flingBehavior = glideFling()) {
+        item(key = "filters") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(Filter.entries.toList()) { f -> Chip(f.label, filter == f, { filter = f }) }
+                item {
+                    if (groups.isNotEmpty()) Chip("Clear", false, { confirmClear = true })
+                }
+            }
+        }
+        if (filtered.isEmpty()) {
+            item(key = "empty") {
+                EmptyState(AuraIcons.Clock, if (filter == Filter.ALL) "No recent calls" else "Nothing here", "Calls you make and receive will show up here.")
+            }
+        } else {
+            sections.forEach { (day, list) ->
+                // Plain (not sticky) day labels: the frosted header is what stays pinned.
+                item(key = "h$day") {
+                    Txt(
+                        Format.dayHeader(list.first().latest.date).uppercase(),
+                        style = Aura.type.overline,
+                        color = Aura.colors.textMuted,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 24.dp, top = 14.dp, bottom = 6.dp),
+                    )
+                }
+                items(list, key = { it.key }, contentType = { "call" }) { g ->
+                    val contact = contactFor(g.number)
+                    SwipeRow(
+                        onSwipeRight = { if (g.number.isNotBlank()) onCall(g.number) },
+                        onSwipeLeft = { vm.deleteCalls(g.calls.map { it.id }) },
+                        modifier = if (motion.enabled) Modifier.animateItem() else Modifier,
+                    ) {
+                        CallRow(
+                            g,
+                            displayName = contact?.name ?: g.name,
+                            photo = contact?.photoUri ?: g.photoUri,
+                            onClick = {
+                                when {
+                                    contact != null -> onOpenContact(contact.id)
+                                    g.number.isNotBlank() -> onOpenNumber(g.number)
+                                }
+                            },
+                            onLongClick = { menuFor = g },
+                            onCall = { onCall(g.number) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    menuFor?.let { g ->
+        val contact = contactFor(g.number)
+        AuraSheet(onDismiss = { menuFor = null }, title = contact?.name ?: g.name ?: PhoneFormat.format(context, g.number)) { dismiss ->
+            if (g.number.isNotBlank()) {
+                SettingRow("Call", icon = AuraIcons.Phone, iconTint = Aura.colors.success, onClick = { onCall(g.number); dismiss() })
+                SettingRow("Send message", icon = AuraIcons.Message, onClick = { Actions.sms(context, g.number); dismiss() })
+                SettingRow("Copy number", icon = AuraIcons.Clipboard, onClick = { Actions.copy(context, "Number", g.number); dismiss() })
+                if (contact == null) SettingRow("Add to contacts", icon = AuraIcons.UserPlus, onClick = { Actions.addToExisting(context, g.number); dismiss() })
+                SettingRow("Block number", icon = AuraIcons.Block, iconTint = Aura.colors.danger, onClick = { vm.block(g.number); dismiss() })
+            }
+            SettingRow("Delete from history", icon = AuraIcons.Trash, iconTint = Aura.colors.danger, onClick = { vm.deleteCalls(g.calls.map { it.id }); dismiss() })
+        }
+    }
+
+    if (confirmClear) {
+        AuraDialog(
+            title = "Clear call history?",
+            onDismiss = { confirmClear = false },
+            confirmText = "Clear all",
+            danger = true,
+            onConfirm = { vm.clearCallLog(); confirmClear = false },
+        ) { Txt("This removes every call from your history. It can't be undone.", color = Aura.colors.textMuted) }
+    }
+}
+
+@Composable
+private fun CallRow(
+    g: CallGroup,
+    displayName: String?,
+    photo: String?,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onCall: () -> Unit,
+) {
+    val c = Aura.colors
+    val context = LocalContext.current
+    val missed = g.latest.type == CallType.MISSED
+    val title = displayName ?: g.number.takeIf { it.isNotBlank() }?.let { PhoneFormat.format(context, it) } ?: "Private number"
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(c.bg)
+            .pressable(pressedScale = 0.985f, onLongClick = onLongClick, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(displayName, photo, size = 46.dp, seed = displayName ?: g.number)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Txt(title, style = Aura.type.subtitle, color = if (missed) c.danger else c.text, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                if (g.count > 1) Txt("  (${g.count})", style = Aura.type.subtitle, color = c.textMuted)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CallTypeIcon(g.latest.type)
+                Spacer(Modifier.width(6.dp))
+                val sub = buildString {
+                    if (displayName != null && g.number.isNotBlank()) append(PhoneFormat.format(context, g.number)).append(" · ")
+                    append(Format.time(context, g.latest.date))
+                }
+                Txt(sub, style = Aura.type.caption, color = c.textMuted, maxLines = 1)
+            }
+        }
+        if (g.number.isNotBlank()) {
+            IconButton(AuraIcons.Phone, onClick = onCall, tint = c.success, background = c.successSoft, size = 42.dp, iconSize = 19.dp, description = "Call back")
+        }
+    }
+}
+
+/**
+ * Swipe right to call, left to delete. Springs back below the threshold; frame-clock driven so
+ * it tracks the finger at the display's full refresh rate.
+ */
+@Composable
+fun SwipeRow(
+    onSwipeRight: () -> Unit,
+    onSwipeLeft: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val c = Aura.colors
+    val motion = Aura.motion
+    val offset = remember { Animatable(0f) }
+    var width by remember { mutableStateOf(1) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    var armed by remember { mutableStateOf(false) }
+
+    Box(modifier.onSizeChanged { width = it.width }) {
+        val progress = offset.value / width
+        val right = offset.value > 0
+        Row(
+            Modifier
+                .matchParentSize()
+                .background(if (right) c.success else c.danger)
+                .padding(horizontal = 28.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (right) Arrangement.Start else Arrangement.End,
+        ) {
+            val s = (abs(progress) * 3f).coerceIn(0.6f, 1.15f)
+            Icon(
+                if (right) AuraIcons.PhoneFilled else AuraIcons.Trash,
+                tint = Color.White,
+                size = 24.dp,
+                modifier = Modifier.graphicsLayer { scaleX = s; scaleY = s },
+            )
+        }
+        Box(
+            Modifier
+                .graphicsLayer { translationX = offset.value }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            val p = offset.value / width
+                            scope.launch {
+                                when {
+                                    p > 0.32f -> { onSwipeRight(); offset.animateTo(0f, motion.bouncy()) }
+                                    p < -0.32f -> { offset.animateTo(-width.toFloat(), motion.quick()); onSwipeLeft() }
+                                    else -> offset.animateTo(0f, motion.bouncy())
+                                }
+                                armed = false
+                            }
+                        },
+                        onDragCancel = { scope.launch { offset.animateTo(0f, motion.bouncy()); armed = false } },
+                    ) { change, delta ->
+                        change.consume()
+                        scope.launch { offset.snapTo((offset.value + delta).coerceIn(-width * 0.9f, width * 0.6f)) }
+                        val nowArmed = abs(offset.value / width) > 0.32f
+                        if (nowArmed != armed) {
+                            armed = nowArmed
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                },
+        ) { content() }
+    }
+}
+

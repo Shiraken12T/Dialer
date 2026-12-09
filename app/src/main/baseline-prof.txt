@@ -1,0 +1,7 @@
+# Baseline profile: AOT-compile the app's own code and Compose runtime hot paths at install.
+HSPLdev/shiraken/aura/**->**(**)**
+Ldev/shiraken/aura/**;
+HSPLandroidx/compose/runtime/**->**(**)**
+HSPLandroidx/compose/ui/**->**(**)**
+HSPLandroidx/compose/foundation/**->**(**)**
+HSPLandroidx/compose/animation/**->**(**)**
