@@ -535,7 +535,7 @@ fun SettingRow(
                 Modifier
                     .size(38.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(iconTint.copy(alpha = 0.14f)),
+                    .background(iconTint.copy(alpha = if (Aura.colors.isDark) 0.22f else 0.16f)),
                 contentAlignment = Alignment.Center,
             ) { Icon(icon, tint = iconTint, size = 20.dp) }
             Spacer(Modifier.width(14.dp))

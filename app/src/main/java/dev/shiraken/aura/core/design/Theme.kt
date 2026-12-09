@@ -18,13 +18,13 @@ import androidx.compose.ui.platform.LocalContext
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 enum class Accent(val label: String, val light: Color, val dark: Color) {
-    IRIS("Iris", Color(0xFF6B5BFF), Color(0xFF9D92FF)),
-    OCEAN("Ocean", Color(0xFF0A84D6), Color(0xFF5CB8FF)),
-    MINT("Mint", Color(0xFF0E9F7E), Color(0xFF4FD8B4)),
-    CORAL("Coral", Color(0xFFE5533D), Color(0xFFFF8A75)),
-    AMBER("Amber", Color(0xFFC77700), Color(0xFFFFB648)),
-    ROSE("Rose", Color(0xFFD6336C), Color(0xFFFF7BA8)),
-    WALLPAPER("Wallpaper", Color(0xFF6B5BFF), Color(0xFF9D92FF)),
+    IRIS("Iris", Color(0xFF5640FF), Color(0xFF8E7DFF)),
+    OCEAN("Ocean", Color(0xFF0070D1), Color(0xFF3DA9FF)),
+    MINT("Mint", Color(0xFF008A66), Color(0xFF26D6A4)),
+    CORAL("Coral", Color(0xFFDC3B22), Color(0xFFFF6B52)),
+    AMBER("Amber", Color(0xFFB36600), Color(0xFFFFA91A)),
+    ROSE("Rose", Color(0xFFCC1A5A), Color(0xFFFF5A92)),
+    WALLPAPER("Wallpaper", Color(0xFF5640FF), Color(0xFF8E7DFF)),
 }
 
 @Immutable
@@ -56,47 +56,47 @@ private fun wallpaperAccent(context: Context, dark: Boolean): Color? {
 }
 
 fun auraColors(dark: Boolean, amoled: Boolean, accentColor: Color): AuraColors = if (dark) {
-    val bg = if (amoled) Color.Black else Color(0xFF0D0C14)
+    val bg = if (amoled) Color.Black else Color(0xFF0B0A11)
     AuraColors(
         isDark = true,
         bg = bg,
-        surface = if (amoled) Color(0xFF0E0E12) else Color(0xFF16151F),
-        surfaceHigh = if (amoled) Color(0xFF1A1A20) else Color(0xFF211F2C),
-        surfaceSunken = if (amoled) Color(0xFF070709) else Color(0xFF110F18),
-        stroke = Color(0x1FFFFFFF),
-        text = Color(0xFFF3F1FA),
-        textMuted = Color(0xFFA9A5BC),
-        textFaint = Color(0xFF6E6A82),
+        surface = if (amoled) Color(0xFF121217) else Color(0xFF1A1925),
+        surfaceHigh = if (amoled) Color(0xFF202027) else Color(0xFF282637),
+        surfaceSunken = if (amoled) Color(0xFF08080A) else Color(0xFF110F19),
+        stroke = Color(0x2BFFFFFF),
+        text = Color(0xFFFCFBFF),
+        textMuted = Color(0xFFC9C5DA),
+        textFaint = Color(0xFF8E8AA3),
         accent = accentColor,
-        accentSoft = lerp(bg, accentColor, 0.18f),
+        accentSoft = lerp(bg, accentColor, 0.26f),
         onAccent = Color(0xFF0D0C14),
-        success = Color(0xFF34D399),
-        successSoft = Color(0x2634D399),
-        danger = Color(0xFFFF5C6C),
-        dangerSoft = Color(0x26FF5C6C),
-        warning = Color(0xFFFFC145),
+        success = Color(0xFF2EE59D),
+        successSoft = Color(0x382EE59D),
+        danger = Color(0xFFFF4D5F),
+        dangerSoft = Color(0x38FF4D5F),
+        warning = Color(0xFFFFB81F),
         scrim = Color(0x99000000),
     )
 } else {
-    val bg = Color(0xFFF6F5FB)
+    val bg = Color(0xFFF1F0F7)
     AuraColors(
         isDark = false,
         bg = bg,
         surface = Color(0xFFFFFFFF),
-        surfaceHigh = Color(0xFFEFEDF7),
-        surfaceSunken = Color(0xFFEAE8F2),
-        stroke = Color(0x14000000),
-        text = Color(0xFF15131F),
-        textMuted = Color(0xFF5F5B70),
-        textFaint = Color(0xFF9C98AC),
+        surfaceHigh = Color(0xFFE5E3EF),
+        surfaceSunken = Color(0xFFE2E0EC),
+        stroke = Color(0x21000000),
+        text = Color(0xFF0C0A16),
+        textMuted = Color(0xFF433F57),
+        textFaint = Color(0xFF75718A),
         accent = accentColor,
-        accentSoft = lerp(Color.White, accentColor, 0.14f),
+        accentSoft = lerp(Color.White, accentColor, 0.2f),
         onAccent = Color.White,
-        success = Color(0xFF10A36F),
-        successSoft = Color(0x1F10A36F),
-        danger = Color(0xFFE5354A),
-        dangerSoft = Color(0x1AE5354A),
-        warning = Color(0xFFD48A00),
+        success = Color(0xFF048F5A),
+        successSoft = Color(0x2B048F5A),
+        danger = Color(0xFFDB2238),
+        dangerSoft = Color(0x26DB2238),
+        warning = Color(0xFFC07800),
         scrim = Color(0x66000000),
     )
 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,123 +45,157 @@ import dev.shiraken.aura.core.design.Txt
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-private val Knob = 76.dp
+private val Knob = 72.dp
+
+/** Small round end marker inside a track: soft tinted circle with the action's icon. */
+@Composable
+private fun EndMark(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, soft: Color, strength: Float) {
+    Box(
+        Modifier
+            .size(48.dp)
+            .graphicsLayer { val s = 1f + strength * 0.12f; scaleX = s; scaleY = s }
+            .clip(CircleShape)
+            .background(soft),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, tint = tint, size = 22.dp) }
+}
+
+/** The draggable phone knob, tinting toward green (answer) or red (decline). */
+@Composable
+private fun KnobFace(p: Float, answerIsPositive: Boolean, modifier: Modifier) {
+    val c = Aura.colors
+    val toAnswer = (if (answerIsPositive) p else -p).coerceIn(0f, 1f)
+    val toDecline = (if (answerIsPositive) -p else p).coerceIn(0f, 1f)
+    val tint = if (toAnswer >= toDecline) lerp(c.accent, c.success, toAnswer) else lerp(c.accent, c.danger, toDecline)
+    Box(
+        modifier
+            .size(Knob)
+            .graphicsLayer {
+                val s = 1f + maxOf(toAnswer, toDecline) * 0.06f
+                scaleX = s; scaleY = s
+                shadowElevation = 10.dp.toPx()
+                shape = CircleShape
+                clip = true
+            }
+            .background(tint),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            AuraIcons.PhoneFilled, tint = Color.White, size = 30.dp,
+            modifier = Modifier.graphicsLayer { rotationZ = toDecline * 135f },
+        )
+    }
+}
 
 /**
- * One phone knob in the middle: drag it up to answer, down to decline. Lets go short of the
- * threshold and it springs back.
+ * A tall capsule with the phone knob in the middle: drag up to answer, down to decline.
+ * Released short of either end, the knob springs back.
  */
 @Composable
 fun SwipeUpToAnswer(onAnswer: () -> Unit, onDecline: () -> Unit) {
     val c = Aura.colors
     val motion = Aura.motion
-    val reach = with(LocalDensity.current) { 120.dp.toPx() }
+    val density = LocalDensity.current
+    val reachDp = 92.dp
+    val reach = with(density) { reachDp.toPx() }
     val drag = rememberSlide(reach, onPositive = onDecline, onNegative = onAnswer)
     val p = drag.offset.value / reach // -1 = answer (up), +1 = decline (down)
-    val hint = if (motion.enabled) rememberInfiniteTransition(label = "hint")
-        .animateFloat(0f, 1f, infiniteRepeatable(tween(1100), RepeatMode.Restart), label = "h").value else 0f
+    val up = (-p).coerceIn(0f, 1f)
+    val down = p.coerceIn(0f, 1f)
+    // A gentle nudge upward while idle, so the gesture explains itself.
+    val nudge = if (motion.enabled && !drag.dragging) rememberInfiniteTransition(label = "nudge")
+        .animateFloat(0f, 1f, infiniteRepeatable(tween(1400), RepeatMode.Restart), label = "n").value else 0f
 
     Column(
-        Modifier.fillMaxWidth().padding(bottom = 24.dp),
+        Modifier.fillMaxWidth().padding(bottom = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Txt("Answer", style = Aura.type.label, color = c.success.copy(alpha = 0.5f + (-p).coerceIn(0f, 1f) * 0.5f))
-        Spacer(Modifier.height(6.dp))
-        // Chevrons drifting up, inviting the swipe.
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            for (i in 2 downTo 0) {
-                // Top chevron lights last, so the glow travels upward.
-                val a = if (drag.dragging) 0.15f else 0.2f + 0.6f * ((hint + (2 - i) / 3f) % 1f)
-                Icon(AuraIcons.ChevronDown, tint = c.success.copy(alpha = a), size = 20.dp, modifier = Modifier.graphicsLayer { rotationZ = 180f })
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        val tint = when {
-            p < 0 -> lerp(c.accent, c.success, (-p).coerceIn(0f, 1f))
-            else -> lerp(c.accent, c.danger, p.coerceIn(0f, 1f))
-        }
+        Txt("Swipe up to answer", style = Aura.type.label, color = c.textMuted.copy(alpha = 1f - down * 0.6f))
+        Spacer(Modifier.height(18.dp))
         Box(
             Modifier
-                .graphicsLayer {
-                    translationY = drag.offset.value
-                    val s = 1f + abs(p).coerceIn(0f, 1f) * 0.08f
-                    scaleX = s; scaleY = s
-                }
-                .size(Knob)
+                .width(Knob + 20.dp)
+                .height(Knob + reachDp * 2 + 20.dp)
                 .clip(CircleShape)
-                .background(tint)
-                .then(drag.modifier(true)),
+                .background(
+                    when {
+                        up > 0f -> lerp(c.surfaceHigh, c.successSoft, up)
+                        else -> lerp(c.surfaceHigh, c.dangerSoft, down)
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                if (p > 0.5f) AuraIcons.PhoneHangup else AuraIcons.PhoneFilled,
-                tint = Color.White, size = 32.dp,
-                modifier = Modifier.graphicsLayer { rotationZ = p.coerceIn(0f, 1f) * 135f },
+            Box(Modifier.align(Alignment.TopCenter).padding(top = 10.dp + (Knob - 48.dp) / 2)) {
+                EndMark(AuraIcons.PhoneFilled, c.success, c.successSoft, up)
+            }
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp + (Knob - 48.dp) / 2)) {
+                EndMark(AuraIcons.PhoneHangup, c.danger, c.dangerSoft, down)
+            }
+            KnobFace(
+                p, answerIsPositive = false,
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationY = drag.offset.value - (if (drag.dragging) 0f else nudge * (1f - nudge) * 4f * 10.dp.toPx())
+                    }
+                    .then(drag.modifier(true)),
             )
         }
-        Spacer(Modifier.height(12.dp))
-        Icon(AuraIcons.ChevronDown, tint = c.danger.copy(alpha = 0.35f), size = 20.dp)
-        Spacer(Modifier.height(6.dp))
-        Txt("Decline", style = Aura.type.label, color = c.danger.copy(alpha = 0.5f + p.coerceIn(0f, 1f) * 0.5f))
+        Spacer(Modifier.height(18.dp))
+        Txt("Swipe down to decline", style = Aura.type.label, color = c.textMuted.copy(alpha = 1f - up * 0.6f))
     }
 }
 
-/** A track with a knob in the middle: slide right to answer, left to decline. */
+/** A wide track with the phone knob in the middle: slide right to answer, left to decline. */
 @Composable
 fun SlideToAnswer(onAnswer: () -> Unit, onDecline: () -> Unit) {
     val c = Aura.colors
     var width by remember { mutableStateOf(0) }
-    val knobPx = with(LocalDensity.current) { Knob.toPx() }
-    val reach = ((width - knobPx) / 2f).coerceAtLeast(1f) * 0.8f
+    val density = LocalDensity.current
+    val inset = with(density) { 10.dp.toPx() }
+    val knobPx = with(density) { Knob.toPx() }
+    // The knob travels from the centre to just over an end marker.
+    val reach = ((width - knobPx) / 2f - inset).coerceAtLeast(1f)
     val drag = rememberSlide(reach, onPositive = onAnswer, onNegative = onDecline)
     val p = drag.offset.value / reach // +1 = answer (right), -1 = decline (left)
-    val track = when {
-        p > 0 -> lerp(c.surfaceHigh, c.success.copy(alpha = 0.35f), p.coerceIn(0f, 1f))
-        else -> lerp(c.surfaceHigh, c.danger.copy(alpha = 0.35f), (-p).coerceIn(0f, 1f))
-    }
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp, bottom = 40.dp)
-            .height(Knob + 12.dp)
-            .clip(CircleShape)
-            .background(track)
-            .onSizeChanged { width = it.width },
-        contentAlignment = Alignment.Center,
+    val right = p.coerceIn(0f, 1f)
+    val left = (-p).coerceIn(0f, 1f)
+
+    Column(
+        Modifier.fillMaxWidth().padding(start = 28.dp, end = 28.dp, bottom = 36.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 22.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(AuraIcons.PhoneHangup, tint = c.danger, size = 24.dp)
-                Spacer(Modifier.size(6.dp))
-                Txt("Decline", style = Aura.type.label, color = c.danger.copy(alpha = 0.6f + (-p).coerceIn(0f, 1f) * 0.4f))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Txt("Answer", style = Aura.type.label, color = c.success.copy(alpha = 0.6f + p.coerceIn(0f, 1f) * 0.4f))
-                Spacer(Modifier.size(6.dp))
-                Icon(AuraIcons.PhoneFilled, tint = c.success, size = 24.dp)
-            }
-        }
-        val tint = when {
-            p > 0 -> lerp(c.accent, c.success, p.coerceIn(0f, 1f))
-            else -> lerp(c.accent, c.danger, (-p).coerceIn(0f, 1f))
-        }
         Box(
             Modifier
-                .graphicsLayer { translationX = drag.offset.value }
-                .size(Knob)
+                .fillMaxWidth()
+                .height(Knob + 20.dp)
                 .clip(CircleShape)
-                .background(tint)
-                .then(drag.modifier(false)),
+                .background(
+                    when {
+                        right > 0f -> lerp(c.surfaceHigh, c.successSoft, right)
+                        else -> lerp(c.surfaceHigh, c.dangerSoft, left)
+                    },
+                )
+                .onSizeChanged { width = it.width },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                AuraIcons.PhoneFilled, tint = Color.White, size = 30.dp,
-                modifier = Modifier.graphicsLayer { rotationZ = (-p).coerceIn(0f, 1f) * 135f },
+            Box(Modifier.align(Alignment.CenterStart).padding(start = 10.dp + (Knob - 48.dp) / 2)) {
+                EndMark(AuraIcons.PhoneHangup, c.danger, c.dangerSoft, left)
+            }
+            Box(Modifier.align(Alignment.CenterEnd).padding(end = 10.dp + (Knob - 48.dp) / 2)) {
+                EndMark(AuraIcons.PhoneFilled, c.success, c.successSoft, right)
+            }
+            KnobFace(
+                p, answerIsPositive = true,
+                modifier = Modifier
+                    .graphicsLayer { translationX = drag.offset.value }
+                    .then(drag.modifier(false)),
             )
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Txt("Decline", style = Aura.type.label, color = c.danger.copy(alpha = 0.55f + left * 0.45f))
+            Txt("Slide to answer", style = Aura.type.label, color = c.textMuted.copy(alpha = 1f - maxOf(left, right) * 0.7f))
+            Txt("Answer", style = Aura.type.label, color = c.success.copy(alpha = 0.55f + right * 0.45f))
         }
     }
 }

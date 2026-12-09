@@ -31,6 +31,9 @@ object SystemIsland {
             sdk >= 35 && maker in setOf("oneplus", "oppo", "realme") -> "Live Alerts"
             // HyperOS: the Dynamic Island-style focus area shows ongoing calls.
             maker in setOf("xiaomi", "redmi", "poco") && prop("ro.mi.os.version.name").isNotBlank() -> "HyperIsland"
+            // Motorola (Hello UI / My UX) stays close to stock Android: its system UI shows the
+            // ongoing call as a chip in the status bar, which a CallStyle ongoing notification drives.
+            maker == "motorola" && sdk >= 31 -> "Motorola call chip"
             else -> null
         }
     }

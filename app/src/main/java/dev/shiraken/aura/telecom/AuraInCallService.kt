@@ -251,7 +251,7 @@ class CallNotifier(private val context: Context) {
                     .setCategory(NotificationCompat.CATEGORY_CALL)
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
-                    .setColorized(true)
+                    // Not colorized: Android 16 refuses to promote colorized notifications to Live Updates.
                     .setColor(0xFF2F6BFF.toInt())
                     .setContentIntent(openCall())
                     .setFullScreenIntent(openCall(), false)
