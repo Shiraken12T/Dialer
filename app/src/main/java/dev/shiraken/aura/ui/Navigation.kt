@@ -129,7 +129,9 @@ fun AppNavigation(settings: Settings, dialRequest: DialRequest?, onDialRequestCo
     }
 
     // Asked once: the demo skips onboarding, and installs from before the island step never saw it.
-    if (settings.island && !settings.islandAsked && !dev.shiraken.aura.telecom.IslandController.canOverlay(context)) {
+    if (settings.island && !settings.islandAsked && !dev.shiraken.aura.telecom.IslandController.systemFor(context, settings.islandStyle) &&
+        !dev.shiraken.aura.telecom.IslandController.canOverlay(context)
+    ) {
         fun asked() = vm.updateSettings { it.copy(islandAsked = true) }
         dev.shiraken.aura.core.design.AuraDialog(
             title = "Keep calls in a pill",
@@ -142,8 +144,8 @@ fun AppNavigation(settings: Settings, dialRequest: DialRequest?, onDialRequestCo
             dismissText = "Not now",
         ) {
             dev.shiraken.aura.core.design.Txt(
-                "Aura can show an ongoing call as a small pill at the top while you use other apps. " +
-                    "On the next screen, turn on “Allow display over other apps” for Aura Phone.",
+                "Dialer can show an ongoing call as a small pill at the top while you use other apps. " +
+                    "On the next screen, turn on “Allow display over other apps” for Dialer.",
                 style = Aura.type.body,
                 color = Aura.colors.textMuted,
             )

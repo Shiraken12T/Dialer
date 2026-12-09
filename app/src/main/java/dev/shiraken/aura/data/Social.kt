@@ -90,6 +90,7 @@ object SocialActions {
     fun open(context: Context, profile: SocialProfile) {
         val n = profile.network
         val handle = profile.handle
+        if (n == SocialNetwork.WHATSAPP_ID) return openMessenger(context, n, handle)
         if (!n.canDeepLink(handle)) {
             // Discord usernames have no public profile URL: copy it and open Discord to search.
             copy(context, handle, "${n.label} username copied — paste it in search")
@@ -110,7 +111,12 @@ object SocialActions {
     fun open(context: Context, action: ConnectedAction) {
         val uri = ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, action.dataId)
         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, action.mimeType).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        start(context, intent)
+        val ok = runCatching { context.startActivity(intent) }.isSuccess
+        if (ok) return
+        // WhatsApp's synced row didn't open: chat by the number it shows instead.
+        val number = (action.summary + " " + action.detail).filter { it.isDigit() || it == '+' }
+        if (action.packageName?.startsWith("com.whatsapp") == true && number.count(Char::isDigit) >= 6) openWhatsApp(context, number)
+        else start(context, intent)
     }
 
     /** Fallback quick actions when no app has synced rows onto the contact. */
@@ -124,6 +130,7 @@ object SocialActions {
     }
 
     fun openMessenger(context: Context, network: SocialNetwork, value: String) {
+        if (network == SocialNetwork.WHATSAPP_ID) return openWhatsApp(context, value)
         val pkg = when {
             network == SocialNetwork.WHATSAPP_ID && !isInstalled(context, "com.whatsapp") -> "com.whatsapp.w4b"
             else -> network.packageName
@@ -134,6 +141,27 @@ object SocialActions {
         } catch (_: ActivityNotFoundException) {
             start(context, Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
+    }
+
+    /**
+     * Opens a WhatsApp chat with a number. Uses WhatsApp's own send link (which the app always
+     * handles) with the full international number; falls back to wa.me in the browser.
+     */
+    fun openWhatsApp(context: Context, number: String) {
+        val digits = dev.shiraken.aura.core.util.PhoneFormat.international(context, number)
+        if (digits.length < 6) {
+            Toast.makeText(context, "Not a valid WhatsApp number", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pkgs = listOf("com.whatsapp", "com.whatsapp.w4b").filter { isInstalled(context, it) }
+        val direct = Uri.parse("whatsapp://send?phone=$digits")
+        for (pkg in pkgs) {
+            val ok = runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, direct).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.isSuccess
+            if (ok) return
+        }
+        start(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     fun appIcon(context: Context, pkg: String?): android.graphics.drawable.Drawable? =

@@ -29,6 +29,12 @@ private val Context.store: DataStore<Preferences> by preferencesDataStore(name =
 
 enum class StartTab(val label: String) { FAVORITES("Favourites"), RECENTS("Recents"), CONTACTS("Contacts") }
 
+/** How an incoming call is answered on the call screen. */
+enum class AnswerStyle(val label: String) { BUTTONS("Buttons"), SWIPE_UP("Swipe up"), SWIPE_SIDE("Slide") }
+
+/** Which pill shows an ongoing call: the phone's own island when it has one (Auto), Aura's, or the phone's. */
+enum class IslandStyle(val label: String) { AUTO("Auto"), AURA("Dialer"), SYSTEM("Phone's own") }
+
 @Immutable
 data class Settings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
@@ -45,6 +51,8 @@ data class Settings(
     val onboarded: Boolean = false,
     val island: Boolean = true,
     val islandAsked: Boolean = false,
+    val islandStyle: IslandStyle = IslandStyle.AUTO,
+    val answerStyle: AnswerStyle = AnswerStyle.BUTTONS,
     val autoRecord: Boolean = false,
     val callMeDelay: Int = 5,
     val voicemailNumber: String = "",
@@ -75,6 +83,8 @@ class SettingsRepository(private val context: Context) {
         val onboarded = booleanPreferencesKey("onboarded")
         val island = booleanPreferencesKey("island")
         val islandAsked = booleanPreferencesKey("islandAsked")
+        val islandStyle = stringPreferencesKey("islandStyle")
+        val answerStyle = stringPreferencesKey("answerStyle")
         val autoRecord = booleanPreferencesKey("autoRecord")
         val callMeDelay = androidx.datastore.preferences.core.intPreferencesKey("callMeDelay")
         val voicemail = stringPreferencesKey("voicemail")
@@ -117,6 +127,8 @@ class SettingsRepository(private val context: Context) {
         onboarded = p[K.onboarded] ?: false,
         island = p[K.island] ?: true,
         islandAsked = p[K.islandAsked] ?: false,
+        islandStyle = p.enum(K.islandStyle, IslandStyle.AUTO),
+        answerStyle = p.enum(K.answerStyle, AnswerStyle.BUTTONS),
         autoRecord = p[K.autoRecord] ?: false,
         callMeDelay = p[K.callMeDelay] ?: 5,
         voicemailNumber = p[K.voicemail] ?: "",
@@ -165,6 +177,8 @@ class SettingsRepository(private val context: Context) {
             p[K.onboarded] = n.onboarded
             p[K.island] = n.island
             p[K.islandAsked] = n.islandAsked
+            p[K.islandStyle] = n.islandStyle.name
+            p[K.answerStyle] = n.answerStyle.name
             p[K.autoRecord] = n.autoRecord
             p[K.callMeDelay] = n.callMeDelay
             p[K.voicemail] = n.voicemailNumber

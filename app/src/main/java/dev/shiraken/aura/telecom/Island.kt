@@ -132,6 +132,12 @@ object CallSurfaces {
             app.container.settings.settings.map { it.island }.distinctUntilChanged().collect { IslandController.enabled = it }
         }
         scope.launch {
+            app.container.settings.settings.map { it.islandStyle }.distinctUntilChanged().collect {
+                IslandController.style = it
+                IslandController.recheck()
+            }
+        }
+        scope.launch {
             app.container.settings.settings.map { it.voicemailNumber }.distinctUntilChanged().collect { TelecomHelper.customVoicemail = it }
         }
         scope.launch {
@@ -142,7 +148,8 @@ object CallSurfaces {
                 IslandController.permissionTick,
             ) { inCall, callVisible, enabled, _ ->
                 // Everywhere except the full call screen, Aura's own pages included.
-                inCall && !callVisible && enabled && IslandController.canOverlay(app)
+                // The phone's own island shows the call instead when that mode is on.
+                inCall && !callVisible && enabled && !IslandController.usesSystem(app) && IslandController.canOverlay(app)
             }
                 .distinctUntilChanged()
                 .collect { show -> if (show) IslandController.show(app) else IslandController.hide() }
@@ -164,12 +171,37 @@ object IslandController {
 
     fun canOverlay(context: Context): Boolean = Settings.canDrawOverlays(context)
 
-    /** Whether the island can appear at all (turned on and allowed to draw over other apps). */
-    fun canShow(context: Context): Boolean = enabled && canOverlay(context)
+    @Volatile var style = dev.shiraken.aura.data.IslandStyle.AUTO
+
+    /** Whether the given style hands calls to the phone's own island. */
+    fun systemFor(context: Context, style: dev.shiraken.aura.data.IslandStyle): Boolean = when (style) {
+        dev.shiraken.aura.data.IslandStyle.SYSTEM -> true
+        dev.shiraken.aura.data.IslandStyle.AURA -> false
+        dev.shiraken.aura.data.IslandStyle.AUTO -> SystemIsland.name(context) != null
+    }
+
+    /** Calls go to the phone's own island (Live Updates, Live Alerts, …) instead of Aura's pill. */
+    fun usesSystem(context: Context): Boolean = enabled && systemFor(context, style)
+
+    /** Whether Aura's island can appear (turned on, Aura style, allowed to draw over other apps). */
+    fun canShow(context: Context): Boolean = enabled && !usesSystem(context) && canOverlay(context)
+
+    /**
+     * The phone's island takes a ringing call: unlocked and in use, so the incoming-call
+     * notification shows as a heads-up the system island picks up, instead of a full screen.
+     */
+    fun systemHandlesIncoming(context: Context): Boolean {
+        if (!usesSystem(context) || CallActivity.visible.value) return false
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        if (nm?.areNotificationsEnabled() != true) return false
+        val km = context.getSystemService(android.app.KeyguardManager::class.java)
+        val pm = context.getSystemService(android.os.PowerManager::class.java)
+        return km?.isKeyguardLocked == false && pm?.isInteractive == true
+    }
 
     /** True when a ringing call should stay in the island instead of opening the full call screen. */
     fun handlesIncoming(context: Context): Boolean {
-        if (!enabled || !canOverlay(context) || CallActivity.visible.value) return false
+        if (!canShow(context) || CallActivity.visible.value) return false
         val km = context.getSystemService(android.app.KeyguardManager::class.java)
         val pm = context.getSystemService(android.os.PowerManager::class.java)
         return km?.isKeyguardLocked == false && pm?.isInteractive == true
@@ -211,7 +243,7 @@ object IslandController {
             } else {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
-            title = "Aura call island"
+            title = "Dialer call island"
         }
         val v = ComposeView(themed).apply {
             setViewTreeLifecycleOwner(o)

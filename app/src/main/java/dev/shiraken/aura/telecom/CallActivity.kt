@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.map
 import dev.shiraken.aura.core.design.ActionBubble
 import dev.shiraken.aura.core.design.Aura
 import dev.shiraken.aura.core.design.AuraIcons
@@ -590,6 +591,16 @@ private fun RecordingChip(rec: CallRecorder.Active) {
 private fun IncomingControls(call: CallUi) {
     val c = Aura.colors
     val motion = Aura.motion
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // Null until the saved choice loads, so the wrong control never flashes up.
+    val style by remember { context.container.settings.settings.map { it.answerStyle } }
+        .collectAsStateWithLifecycle(initialValue = null)
+    when (style) {
+        null -> return
+        dev.shiraken.aura.data.AnswerStyle.SWIPE_UP -> return SwipeUpToAnswer(onAnswer = { CallManager.answer(call.id) }, onDecline = { CallManager.decline(call.id) })
+        dev.shiraken.aura.data.AnswerStyle.SWIPE_SIDE -> return SlideToAnswer(onAnswer = { CallManager.answer(call.id) }, onDecline = { CallManager.decline(call.id) })
+        dev.shiraken.aura.data.AnswerStyle.BUTTONS -> Unit
+    }
     val bob = if (motion.enabled) {
         rememberInfiniteTransition(label = "bob").animateFloat(0f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "b")
     } else null

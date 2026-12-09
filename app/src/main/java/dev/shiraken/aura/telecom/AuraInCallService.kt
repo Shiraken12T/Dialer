@@ -68,7 +68,7 @@ class AuraInCallService : InCallService() {
         // Open the call screen ourselves instead of relying only on the full-screen notification:
         // that never shows if notifications or full-screen intents are denied, or the OEM blocks it.
         // A ringing call stays in the island only when the island can actually show it.
-        if (!ringing || !IslandController.handlesIncoming(this)) CallActivity.launch(this)
+        if (!ringing || !(IslandController.handlesIncoming(this) || IslandController.systemHandlesIncoming(this))) CallActivity.launch(this)
     }
 
     /** Telecom asks us to show the call UI again (e.g. the user tapped the status-bar call chip). */
@@ -196,7 +196,7 @@ class CallNotifier(private val context: Context) {
      * notification takes over). Locked: open the call screen.
      */
     private fun answerAction(id: Int): PendingIntent =
-        if (context.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == false && IslandController.canShow(context)) action(CallActionReceiver.ANSWER, id)
+        if (context.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == false && (IslandController.canShow(context) || IslandController.usesSystem(context))) action(CallActionReceiver.ANSWER, id)
         else answerIntent(id)
 
     @SuppressLint("MissingPermission")

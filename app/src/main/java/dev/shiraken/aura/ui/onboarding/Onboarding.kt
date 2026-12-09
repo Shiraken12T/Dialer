@@ -131,7 +131,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                         contentAlignment = Alignment.Center,
                     ) { Icon(AuraIcons.PhoneFilled, tint = c.onAccent, size = 34.dp) }
                     Spacer(Modifier.height(28.dp))
-                    Txt("Aura Phone", style = Aura.type.display)
+                    Txt("Dialer", style = Aura.type.display)
                     Spacer(Modifier.height(8.dp))
                     Txt("Calls, contacts and recents — fast, private and beautiful.", style = Aura.type.subtitle, color = c.textMuted)
                 }
@@ -140,7 +140,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
             Card {
                 SettingRow(
                     "Set as default phone app",
-                    subtitle = if (isDefault) "Done — Aura handles your calls" else "Required to show the call screen and block numbers",
+                    subtitle = if (isDefault) "Done — Dialer handles your calls" else "Required to show the call screen and block numbers",
                     icon = AuraIcons.Shield,
                     iconTint = if (isDefault) c.success else c.accent,
                     onClick = if (isDefault) null else requestDefault,
@@ -165,7 +165,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
             }
             Spacer(Modifier.height(16.dp))
             Txt(
-                "Everything stays on your device. Aura never uploads your contacts or call history.",
+                "Everything stays on your device. Dialer never uploads your contacts or call history.",
                 style = Aura.type.caption,
                 color = c.textMuted,
                 modifier = Modifier.padding(horizontal = 8.dp),

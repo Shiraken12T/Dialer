@@ -154,7 +154,7 @@ fun BackupScreen(vm: AppViewModel, settings: Settings, onBack: () -> Unit) {
             Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
                 SettingRow(
                     "Keep backup up to date",
-                    subtitle = if (settings.backupUri.isBlank()) "Back up once first" else "Refreshes daily when you open Aura",
+                    subtitle = if (settings.backupUri.isBlank()) "Back up once first" else "Refreshes daily when you open Dialer",
                     icon = AuraIcons.Rotate,
                     trailing = {
                         AuraSwitch(settings.backupAuto && settings.backupUri.isNotBlank(), { v ->

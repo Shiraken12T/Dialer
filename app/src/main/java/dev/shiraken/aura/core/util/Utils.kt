@@ -33,6 +33,18 @@ object PhoneFormat {
 
     fun normalize(number: String?): String = number?.filter { it.isDigit() || it == '+' } ?: ""
 
+    /**
+     * International digits without "+" (e.g. "919876543210"), adding this phone's country code
+     * to numbers saved without one. Chat apps such as WhatsApp need the full number.
+     */
+    fun international(context: Context, number: String): String {
+        val n = normalize(number)
+        if (n.startsWith("+")) return n.drop(1)
+        if (n.startsWith("00")) return n.drop(2)
+        val e164 = runCatching { PhoneNumberUtils.formatNumberToE164(n, iso(context)) }.getOrNull()
+        return (e164 ?: n).trimStart('+')
+    }
+
     /** Loose equality: compares the trailing digits, which survives country-code differences. */
     fun same(a: String?, b: String?): Boolean {
         val x = normalize(a).trimStart('+')

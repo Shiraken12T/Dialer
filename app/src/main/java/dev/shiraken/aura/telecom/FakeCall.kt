@@ -119,7 +119,7 @@ object FakeCall {
             publish()
             l.ringer = Ringer(app).also { it.start(waiting = waiting, number = number) }
             // Unlocked and outside Aura: the call rings in the island instead of taking over the screen.
-            if (!IslandController.handlesIncoming(app)) CallActivity.launch(app)
+            if (!IslandController.handlesIncoming(app) && !IslandController.systemHandlesIncoming(app)) CallActivity.launch(app)
             l.job = scope.launch {
                 delay(30_000)
                 if (l.ui.phase == CallPhase.INCOMING) end(l, null, missed = true)

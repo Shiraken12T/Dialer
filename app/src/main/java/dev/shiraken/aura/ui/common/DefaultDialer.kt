@@ -37,7 +37,7 @@ fun rememberDefaultDialerRequest(onResult: (Boolean) -> Unit): () -> Unit {
 }
 
 fun openDefaultApps(context: Context) {
-    Toast.makeText(context, "Tap “Phone app” and choose Aura Phone", Toast.LENGTH_LONG).show()
+    Toast.makeText(context, "Tap “Phone app” and choose Dialer", Toast.LENGTH_LONG).show()
     val intents = listOf(
         Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
         Intent(Settings.ACTION_SETTINGS),

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import dev.shiraken.aura.core.design.AuraButton
 import dev.shiraken.aura.core.design.ButtonStyle
 import dev.shiraken.aura.core.design.AuraSheet
+import dev.shiraken.aura.core.design.SearchField
 
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -156,7 +157,7 @@ fun SettingsScreen(vm: AppViewModel, settings: Settings, nav: NavController) {
             SettingsGroup("Calls") {
                 SettingRow(
                     "Default phone app",
-                    subtitle = if (isDefault) "Aura handles your calls" else "Tap to make Aura your phone app",
+                    subtitle = if (isDefault) "Dialer handles your calls" else "Tap to make Dialer your phone app",
                     icon = AuraIcons.Phone,
                     iconTint = if (isDefault) c.success else c.warning,
                     onClick = if (isDefault) null else requestDefault,
@@ -173,7 +174,21 @@ fun SettingsScreen(vm: AppViewModel, settings: Settings, nav: NavController) {
             }
 
             SettingsGroup("During calls") {
-                IslandRow(settings.island) { v -> update { it.copy(island = v) } }
+                ChoiceRow(
+                    "Answer calls by",
+                    null,
+                    AuraIcons.PhoneFilled,
+                    footnote = when (settings.answerStyle) {
+                        dev.shiraken.aura.data.AnswerStyle.BUTTONS -> "Tap Answer or Decline."
+                        dev.shiraken.aura.data.AnswerStyle.SWIPE_UP -> "Drag the middle button up to answer, down to decline."
+                        dev.shiraken.aura.data.AnswerStyle.SWIPE_SIDE -> "Slide the button right to answer, left to decline."
+                    },
+                ) {
+                    Segmented(dev.shiraken.aura.data.AnswerStyle.entries.toList(), settings.answerStyle, label = { it.label },
+                        onSelect = { st -> update { it.copy(answerStyle = st) } })
+                }
+                RowDivider()
+                IslandRow(settings.island, settings.islandStyle, { v -> update { it.copy(island = v) } }, { st -> update { it.copy(islandStyle = st) } })
                 RowDivider()
                 SettingRow("Record calls automatically", subtitle = "No tone or message is played to the caller", icon = AuraIcons.Mic,
                     trailing = { AuraSwitch(settings.autoRecord, { v -> update { it.copy(autoRecord = v) } }) })
@@ -292,7 +307,7 @@ fun SettingsScreen(vm: AppViewModel, settings: Settings, nav: NavController) {
             SettingsGroup("About") {
                 val update by dev.shiraken.aura.update.Updater.state.collectAsStateWithLifecycle()
                 SettingRow(
-                    "Aura Phone",
+                    "Dialer",
                     subtitle = "Version ${BuildConfigCompat.versionName(context)} · open source",
                     icon = AuraIcons.Info,
                     trailing = if (dev.shiraken.aura.update.Updater.supported) ({ UpdateButton(update) }) else null,
@@ -431,7 +446,7 @@ fun BlockedScreen(vm: AppViewModel, onBack: () -> Unit) {
             if (available) IconButton(AuraIcons.Plus, onClick = { adding = true }, description = "Block a number")
         }
         when {
-            !available -> EmptyState(AuraIcons.Shield, "Set Aura as default phone app", "Android only lets the default phone app manage blocked numbers.")
+            !available -> EmptyState(AuraIcons.Shield, "Set Dialer as default phone app", "Android only lets the default phone app manage blocked numbers.")
             blocked.isEmpty() -> EmptyState(AuraIcons.Block, "No blocked numbers", "Calls and texts from numbers you block won't reach you.") {
                 AuraButton("Block a number", onClick = { adding = true }, icon = AuraIcons.Plus)
             }
@@ -472,6 +487,7 @@ fun SpeedDialScreen(vm: AppViewModel, settings: Settings, onBack: () -> Unit) {
     val context = LocalContext.current
     val contacts by vm.contacts.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<Int?>(null) }
+    var typing by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize().background(c.bg)) {
@@ -490,7 +506,7 @@ fun SpeedDialScreen(vm: AppViewModel, settings: Settings, onBack: () -> Unit) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .pressable(pressedScale = 0.985f) { editing = key; input = number.orEmpty() }
+                        .pressable(pressedScale = 0.985f) { editing = key; typing = false; input = number.orEmpty() }
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -511,15 +527,65 @@ fun SpeedDialScreen(vm: AppViewModel, settings: Settings, onBack: () -> Unit) {
         }
     }
 
-    editing?.let { key ->
+    fun assign(key: Int, raw: String) {
+        val n = PhoneFormat.dialable(raw)
+        vm.updateSettings { s -> s.copy(speedDial = if (n.isBlank()) s.speedDial - key else s.speedDial + (key to n)) }
+    }
+
+    // Pick a saved contact's number; typing one in is still there as the first option.
+    editing?.takeIf { !typing }?.let { key ->
+        var query by remember(key) { mutableStateOf("") }
+        val options = remember(contacts, query) {
+            val q = query.trim().lowercase()
+            val digits = q.filter { it.isDigit() }
+            contacts.flatMap { ct -> ct.phones.map { ct to it } }
+                .filter { (ct, ph) -> q.isEmpty() || ct.name.lowercase().contains(q) || (digits.isNotEmpty() && ph.number.filter { it.isDigit() }.contains(digits)) }
+                .distinctBy { (ct, ph) -> ct.id to PhoneFormat.normalize(ph.number) }
+        }
+        AuraSheet(onDismiss = { editing = null }, title = "Speed dial $key") { dismiss ->
+            SearchField(query, { query = it }, "Search contacts", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            SettingRow("Enter a number", icon = AuraIcons.Keypad, onClick = { typing = true; input = settings.speedDial[key].orEmpty() },
+                trailing = { Icon(AuraIcons.ChevronRight, tint = c.textFaint, size = 20.dp) })
+            Divider()
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                if (options.isEmpty()) {
+                    Txt(if (contacts.isEmpty()) "No contacts with phone numbers" else "No matches", style = Aura.type.caption, color = c.textMuted,
+                        modifier = Modifier.padding(20.dp))
+                }
+                options.forEach { (ct, ph) ->
+                    val current = settings.speedDial[key]?.let { PhoneFormat.same(it, ph.number) } == true
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .pressable(pressedScale = 0.985f) { assign(key, ph.number); dismiss() }
+                            .padding(horizontal = 20.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Avatar(ct.name, ct.photoUri, size = 38.dp, seed = ct.name)
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Txt(ct.name, style = Aura.type.subtitle, maxLines = 1)
+                            Txt(
+                                listOf(ph.label, PhoneFormat.format(context, ph.number)).filter { it.isNotBlank() }.joinToString(" · "),
+                                style = Aura.type.caption, color = c.textMuted, maxLines = 1,
+                            )
+                        }
+                        if (current) Icon(AuraIcons.Check, tint = c.accent)
+                    }
+                }
+            }
+        }
+    }
+
+    editing?.takeIf { typing }?.let { key ->
         AuraDialog(
             title = "Speed dial $key",
-            onDismiss = { editing = null },
+            onDismiss = { editing = null; typing = false },
             confirmText = "Save",
             onConfirm = {
-                val n = PhoneFormat.dialable(input)
-                vm.updateSettings { s -> s.copy(speedDial = if (n.isBlank()) s.speedDial - key else s.speedDial + (key to n)) }
+                assign(key, input)
                 editing = null
+                typing = false
             },
         ) {
             AuraTextField(input, { input = it }, "Phone number", leading = AuraIcons.Phone, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
@@ -619,38 +685,72 @@ private fun CallMeCard(vm: AppViewModel, settings: Settings, update: ((Settings)
     }
 }
 
-/** Call island toggle; turning it on walks the user to the "display over other apps" permission. */
+/**
+ * Call island toggle plus which island shows the call: the phone's own (Live Updates, Live
+ * Alerts, HyperIsland) or Aura's pill. Aura's needs "display over other apps".
+ */
 @Composable
-private fun IslandRow(enabled: Boolean, onChange: (Boolean) -> Unit) {
+private fun IslandRow(
+    enabled: Boolean,
+    style: dev.shiraken.aura.data.IslandStyle,
+    onChange: (Boolean) -> Unit,
+    onStyle: (dev.shiraken.aura.data.IslandStyle) -> Unit,
+) {
     val c = Aura.colors
     val context = LocalContext.current
+    val ctl = dev.shiraken.aura.telecom.IslandController
+    val systemName = remember { dev.shiraken.aura.telecom.SystemIsland.name(context) }
+    val system = ctl.systemFor(context, style)
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    var granted by remember { mutableStateOf(dev.shiraken.aura.telecom.IslandController.canOverlay(context)) }
+    var granted by remember { mutableStateOf(ctl.canOverlay(context)) }
     DisposableEffect(lifecycle) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
             if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                granted = dev.shiraken.aura.telecom.IslandController.canOverlay(context)
-                dev.shiraken.aura.telecom.IslandController.recheck()
+                granted = ctl.canOverlay(context)
+                ctl.recheck()
             }
         }
         lifecycle.lifecycle.addObserver(obs)
         onDispose { lifecycle.lifecycle.removeObserver(obs) }
     }
+    val needsPermission = enabled && !system && !granted
     SettingRow(
         "Call island",
         subtitle = when {
             !enabled -> "Off"
-            granted -> "A live pill at the top while you use other apps"
+            system -> "Using your phone's ${systemName ?: "own call island"}"
+            granted -> "Dialer's live pill at the top while you use other apps"
             else -> "Tap to allow “display over other apps”"
         },
         icon = AuraIcons.Layers,
-        iconTint = if (enabled && !granted) c.warning else c.accent,
-        onClick = if (enabled && !granted) ({ runCatching { context.startActivity(dev.shiraken.aura.telecom.IslandController.permissionIntent(context)) } }) else null,
+        iconTint = if (needsPermission) c.warning else c.accent,
+        onClick = if (needsPermission) ({ runCatching { context.startActivity(ctl.permissionIntent(context)) } }) else null,
         trailing = {
             AuraSwitch(enabled, { v ->
                 onChange(v)
-                if (v && !granted) runCatching { context.startActivity(dev.shiraken.aura.telecom.IslandController.permissionIntent(context)) }
+                if (v && !system && !granted) runCatching { context.startActivity(ctl.permissionIntent(context)) }
             })
         },
     )
+    AnimatedVisibility(enabled, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        Column(Modifier.padding(start = 68.dp, end = 16.dp, bottom = 14.dp)) {
+            Segmented(
+                dev.shiraken.aura.data.IslandStyle.entries.toList(), style,
+                label = { it.label },
+                onSelect = { st ->
+                    onStyle(st)
+                    if (!ctl.systemFor(context, st) && !granted) runCatching { context.startActivity(ctl.permissionIntent(context)) }
+                },
+            )
+            Spacer(Modifier.height(8.dp))
+            Txt(
+                when {
+                    systemName != null -> "This phone has $systemName. Auto uses it; Dialer draws its own pill instead."
+                    style == dev.shiraken.aura.data.IslandStyle.SYSTEM -> "No built-in call island found on this phone; the call shows in the status bar and notification."
+                    else -> "No built-in call island found on this phone, so Auto uses Dialer's pill."
+                },
+                style = Aura.type.caption, color = c.textMuted,
+            )
+        }
+    }
 }
