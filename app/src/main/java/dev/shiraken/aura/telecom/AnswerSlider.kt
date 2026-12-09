@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private val Knob = 72.dp
+private val KnobLarge = 88.dp
 
 /** Small round end marker inside a track: soft tinted circle with the action's icon. */
 @Composable
@@ -88,60 +90,88 @@ private fun KnobFace(p: Float, answerIsPositive: Boolean, modifier: Modifier) {
 }
 
 /**
- * A tall capsule with the phone knob in the middle: drag up to answer, down to decline.
- * Released short of either end, the knob springs back.
+ * One frosted knob floating in the middle, no track: drag it up to answer, down to decline.
+ * Idle, it breathes a soft ring and lifts slightly to hint the gesture. Released short of the
+ * threshold, it springs back.
  */
 @Composable
 fun SwipeUpToAnswer(onAnswer: () -> Unit, onDecline: () -> Unit) {
     val c = Aura.colors
     val motion = Aura.motion
-    val density = LocalDensity.current
-    val reachDp = 92.dp
-    val reach = with(density) { reachDp.toPx() }
+    val reach = with(LocalDensity.current) { 110.dp.toPx() }
     val drag = rememberSlide(reach, onPositive = onDecline, onNegative = onAnswer)
     val p = drag.offset.value / reach // -1 = answer (up), +1 = decline (down)
     val up = (-p).coerceIn(0f, 1f)
     val down = p.coerceIn(0f, 1f)
-    // A gentle nudge upward while idle, so the gesture explains itself.
-    val nudge = if (motion.enabled && !drag.dragging) rememberInfiniteTransition(label = "nudge")
-        .animateFloat(0f, 1f, infiniteRepeatable(tween(1400), RepeatMode.Restart), label = "n").value else 0f
+    val idle = !drag.dragging && abs(p) < 0.01f
+    val pulse = if (motion.enabled) rememberInfiniteTransition(label = "pulse")
+        .animateFloat(0f, 1f, infiniteRepeatable(tween(1800), RepeatMode.Restart), label = "p").value else 0f
+
+    // Frosted white knob that turns green or red as it travels.
+    val glass = Color.White.copy(alpha = if (c.isDark) 0.88f else 0.96f)
+    val face = when {
+        up > 0f -> lerp(glass, c.success, up)
+        else -> lerp(glass, c.danger, down)
+    }
+    val iconTint = lerp(Color(0xFF111111), Color.White, maxOf(up, down))
 
     Column(
-        Modifier.fillMaxWidth().padding(bottom = 28.dp),
+        Modifier.fillMaxWidth().padding(bottom = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Txt("Swipe up to answer", style = Aura.type.label, color = c.textMuted.copy(alpha = 1f - down * 0.6f))
-        Spacer(Modifier.height(18.dp))
-        Box(
-            Modifier
-                .width(Knob + 20.dp)
-                .height(Knob + reachDp * 2 + 20.dp)
-                .clip(CircleShape)
-                .background(
-                    when {
-                        up > 0f -> lerp(c.surfaceHigh, c.successSoft, up)
-                        else -> lerp(c.surfaceHigh, c.dangerSoft, down)
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.align(Alignment.TopCenter).padding(top = 10.dp + (Knob - 48.dp) / 2)) {
-                EndMark(AuraIcons.PhoneFilled, c.success, c.successSoft, up)
+        Box(Modifier.size(KnobLarge * 1.9f), contentAlignment = Alignment.Center) {
+            // Breathing ring behind the knob while it waits.
+            if (idle) {
+                Box(
+                    Modifier
+                        .size(KnobLarge)
+                        .graphicsLayer {
+                            val s = 1f + pulse * 0.8f
+                            scaleX = s; scaleY = s
+                            alpha = (1f - pulse) * 0.35f
+                        }
+                        .clip(CircleShape)
+                        .background(Color.White),
+                )
             }
-            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp + (Knob - 48.dp) / 2)) {
-                EndMark(AuraIcons.PhoneHangup, c.danger, c.dangerSoft, down)
-            }
-            KnobFace(
-                p, answerIsPositive = false,
-                modifier = Modifier
+            Box(
+                Modifier
                     .graphicsLayer {
-                        translationY = drag.offset.value - (if (drag.dragging) 0f else nudge * (1f - nudge) * 4f * 10.dp.toPx())
+                        // Small lift at the start of each breath, hinting "up".
+                        val lift = if (idle) (1f - abs(pulse * 2f - 1f)).coerceIn(0f, 1f) * 8.dp.toPx() else 0f
+                        translationY = drag.offset.value - lift
+                        val s = 1f + maxOf(up, down) * 0.06f
+                        scaleX = s; scaleY = s
+                        shadowElevation = 14.dp.toPx()
+                        shape = CircleShape
+                        clip = true
                     }
+                    .size(KnobLarge)
+                    .background(face)
+                    .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
                     .then(drag.modifier(true)),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    AuraIcons.PhoneFilled, tint = iconTint, size = 34.dp,
+                    modifier = Modifier.graphicsLayer { rotationZ = down * 135f },
+                )
+            }
         }
-        Spacer(Modifier.height(18.dp))
-        Txt("Swipe down to decline", style = Aura.type.label, color = c.textMuted.copy(alpha = 1f - up * 0.6f))
+        Spacer(Modifier.height(8.dp))
+        Txt(
+            when {
+                up > 0.05f -> "Release to answer".takeIf { up >= 1f } ?: "Answer"
+                down > 0.05f -> "Release to decline".takeIf { down >= 1f } ?: "Decline"
+                else -> "Swipe up to answer, down to decline"
+            },
+            style = Aura.type.label,
+            color = when {
+                up > 0.05f -> c.success
+                down > 0.05f -> c.danger
+                else -> c.textMuted
+            },
+        )
     }
 }
 
