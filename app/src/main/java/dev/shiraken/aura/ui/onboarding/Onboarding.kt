@@ -81,8 +81,8 @@ fun OnboardingScreen(onDone: () -> Unit) {
     var isDefault by remember { mutableStateOf(TelecomHelper.isDefaultDialer(context)) }
     val granted = remember(tick) { hasCorePermissions(context) }
 
-    val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        isDefault = TelecomHelper.isDefaultDialer(context)
+    val requestDefault = dev.shiraken.aura.ui.common.rememberDefaultDialerRequest { ok ->
+        isDefault = ok
         tick++
     }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -143,7 +143,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                     subtitle = if (isDefault) "Done — Aura handles your calls" else "Required to show the call screen and block numbers",
                     icon = AuraIcons.Shield,
                     iconTint = if (isDefault) c.success else c.accent,
-                    onClick = if (isDefault) null else ({ TelecomHelper.roleRequestIntent(context)?.let { roleLauncher.launch(it) } }),
+                    onClick = if (isDefault) null else requestDefault,
                     trailing = { if (isDefault) Icon(AuraIcons.Check, tint = c.success) else Icon(AuraIcons.ChevronRight, tint = c.textFaint) },
                 )
                 SettingRow(

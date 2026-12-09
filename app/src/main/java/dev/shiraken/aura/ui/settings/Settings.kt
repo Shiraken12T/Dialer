@@ -102,8 +102,15 @@ fun SettingsScreen(vm: AppViewModel, settings: Settings, nav: NavController) {
     val profile by vm.profile.collectAsStateWithLifecycle()
     val perf = remember { context.container.performance }
     var isDefault by remember { mutableStateOf(TelecomHelper.isDefaultDialer(context)) }
-    val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        isDefault = TelecomHelper.isDefaultDialer(context)
+    val requestDefault = dev.shiraken.aura.ui.common.rememberDefaultDialerRequest { ok -> isDefault = ok }
+    // Coming back from the system Default apps screen: re-check.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) isDefault = TelecomHelper.isDefaultDialer(context)
+        }
+        lifecycle.lifecycle.addObserver(obs)
+        onDispose { lifecycle.lifecycle.removeObserver(obs) }
     }
     val rates = remember { activity?.let { DisplayTuner.supportedRates(it) }.orEmpty() }
     var currentRate by remember { mutableIntStateOf(activity?.let { DisplayTuner.currentRate(it) } ?: 60) }
@@ -152,7 +159,7 @@ fun SettingsScreen(vm: AppViewModel, settings: Settings, nav: NavController) {
                     subtitle = if (isDefault) "Aura handles your calls" else "Tap to make Aura your phone app",
                     icon = AuraIcons.Phone,
                     iconTint = if (isDefault) c.success else c.warning,
-                    onClick = if (isDefault) null else ({ TelecomHelper.roleRequestIntent(context)?.let { roleLauncher.launch(it) } }),
+                    onClick = if (isDefault) null else requestDefault,
                     trailing = { if (isDefault) Icon(AuraIcons.Check, tint = c.success, size = 20.dp) else Chevron() },
                 )
                 RowDivider()
