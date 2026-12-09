@@ -61,12 +61,24 @@ fun DuplicatesScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onBack: () -> Uni
     val c = Aura.colors
     val context = LocalContext.current
     val contacts by vm.contacts.collectAsStateWithLifecycle()
-    val groups = remember(contacts) { Duplicates.find(contacts) }
+    // Found off the main thread: the check walks the whole phone book on every reload.
+    val groups by androidx.compose.runtime.produceState<List<DuplicateGroup>?>(null, contacts) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Duplicates.find(contacts) }
+    }
     var dismissed by remember { mutableStateOf(setOf<String>()) }
-    val visible = groups.filter { it.key !in dismissed }
+    // Groups being merged hide at once instead of waiting for the phone book to reload.
+    var merging by remember { mutableStateOf(setOf<String>()) }
+    val visible = groups.orEmpty().filter { it.key !in dismissed && it.key !in merging }
+    val loading = groups == null
 
     Column(Modifier.fillMaxSize().background(c.bg)) {
         TopBar("Merge duplicates", onBack = onBack)
+        if (loading) {
+            Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) {
+                Txt("Looking for duplicates…", style = Aura.type.caption, color = c.textMuted)
+            }
+            return@Column
+        }
         if (visible.isEmpty()) {
             EmptyState(AuraIcons.Check, "All tidy", "No contacts look like duplicates right now.", Modifier.padding(top = 60.dp))
             return@Column
@@ -84,7 +96,9 @@ fun DuplicatesScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onBack: () -> Uni
                     g,
                     onOpen = onOpen,
                     onMerge = {
+                        merging = merging + g.key
                         vm.mergeContacts(g.contacts.map { it.id }) { ok ->
+                            if (!ok) merging = merging - g.key
                             Toast.makeText(context, if (ok) "Merged into ${g.contacts.first().name}" else "Couldn't merge these", Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -97,7 +111,14 @@ fun DuplicatesScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onBack: () -> Uni
             Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp)) {
                 AuraButton(
                     "Merge all ${visible.size}", icon = AuraIcons.Merge, modifier = Modifier.fillMaxWidth(),
-                    onClick = { visible.forEach { g -> vm.mergeContacts(g.contacts.map { it.id }) } },
+                    onClick = {
+                        val batch = visible
+                        merging = merging + batch.map { it.key }
+                        vm.mergeGroups(batch.map { g -> g.contacts.map { it.id } }) { n ->
+                            if (n == 0) merging = merging - batch.map { it.key }.toSet()
+                            Toast.makeText(context, if (n > 0) "Merged $n group${if (n == 1) "" else "s"}" else "Couldn't merge these", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                 )
             }
         }

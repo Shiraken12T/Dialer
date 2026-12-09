@@ -1,5 +1,7 @@
 package dev.shiraken.aura.ui.settings
 
+import dev.shiraken.aura.core.design.glideFling
+import dev.shiraken.aura.core.design.bounceScroll
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
@@ -115,7 +117,8 @@ fun RecordingsScreen(onBack: () -> Unit) {
                 Modifier.fillMaxSize(),
             )
             else -> LazyColumn(
-                Modifier.fillMaxSize().navigationBarsPadding(),
+                Modifier.fillMaxSize().bounceScroll().navigationBarsPadding(),
+                flingBehavior = glideFling(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
             ) {
                 item {

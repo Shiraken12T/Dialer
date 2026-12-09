@@ -303,7 +303,7 @@ fun EmergencyScreen(vm: AppViewModel, settings: Settings, onBack: () -> Unit) {
     }
     if (picking) {
         dev.shiraken.aura.core.design.AuraSheet(onDismiss = { picking = false }, title = "Country") { dismiss ->
-            Column(Modifier.height(420.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.height(420.dp).bounceScroll().verticalScroll(rememberScrollState(), flingBehavior = glideFling())) {
                 SettingRow(
                     "Automatic", subtitle = EmergencyNumbers.forCountry(detected).first, icon = AuraIcons.Globe,
                     onClick = { vm.updateSettings { it.copy(emergencyCountry = "") }; dismiss() },

@@ -56,9 +56,14 @@ private object GlideFling : FlingBehavior {
 @Composable
 fun glideFling(): FlingBehavior = GlideFling
 
-private class Bounce(private val scope: CoroutineScope) : NestedScrollConnection {
+private class Bounce(private val scope: CoroutineScope, private val horizontal: Boolean) : NestedScrollConnection {
     val offset = Animatable(0f)
     private var target = 0f
+
+    private fun Offset.axis() = if (horizontal) x else y
+    private fun Velocity.axis() = if (horizontal) x else y
+    private fun offsetOf(v: Float) = if (horizontal) Offset(v, 0f) else Offset(0f, v)
+    private fun velocityOf(v: Float) = if (horizontal) Velocity(v, 0f) else Velocity(0f, v)
 
     private fun move(to: Float) {
         target = to
@@ -66,33 +71,36 @@ private class Bounce(private val scope: CoroutineScope) : NestedScrollConnection
     }
 
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-        // Dragging back while stretched: undo the stretch before the list moves.
-        val y = available.y
-        if (source != NestedScrollSource.UserInput || target == 0f || y == 0f || (y > 0f) == (target > 0f)) return Offset.Zero
-        val next = target + y
+        // Dragging back while stretched: undo the stretch before the content moves.
+        val d = available.axis()
+        if (source != NestedScrollSource.UserInput || target == 0f || d == 0f || (d > 0f) == (target > 0f)) return Offset.Zero
+        val next = target + d
         val crossed = (next > 0f) != (target > 0f)
-        val used = if (crossed) -target else y
+        val used = if (crossed) -target else d
         move(if (crossed) 0f else next)
-        return Offset(0f, used)
+        return offsetOf(used)
     }
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        if (source != NestedScrollSource.UserInput || available.y == 0f) return Offset.Zero
+        val d = available.axis()
+        if (source != NestedScrollSource.UserInput || d == 0f) return Offset.Zero
+        // The further it's pulled, the harder it pulls back, like a rubber band.
         val resistance = 0.45f / (1f + abs(target) / 220f)
-        move(target + available.y * resistance)
-        return Offset(0f, available.y)
+        move(target + d * resistance)
+        return offsetOf(d)
     }
 
     override suspend fun onPreFling(available: Velocity): Velocity {
         if (target == 0f) return Velocity.Zero
         settle(0f)
-        return available
+        return velocityOf(available.axis())
     }
 
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-        if (abs(available.y) < 50f && target == 0f) return Velocity.Zero
-        settle(available.y * 0.35f)
-        return available
+        val v = available.axis()
+        if (abs(v) < 50f && target == 0f) return Velocity.Zero
+        settle(v * 0.35f)
+        return velocityOf(v)
     }
 
     private suspend fun settle(velocity: Float) {
@@ -104,16 +112,17 @@ private class Bounce(private val scope: CoroutineScope) : NestedScrollConnection
 }
 
 /**
- * Rubber-band ends: pulling or flinging past either end stretches the list away and springs it
- * back, so scrolling never stops dead. Put it on the scrolling container itself.
+ * Rubber-band ends: pulling or flinging past either end stretches the content away and springs it
+ * back, so scrolling never stops dead. Put it on the scrolling container itself; [horizontal] for
+ * rows and pagers.
  */
 @Composable
-fun Modifier.bounceScroll(): Modifier {
+fun Modifier.bounceScroll(horizontal: Boolean = false): Modifier {
     if (!Aura.motion.enabled) return this
     val scope = rememberCoroutineScope()
-    val bounce = remember { Bounce(scope) }
+    val bounce = remember(horizontal) { Bounce(scope, horizontal) }
     return this
         .clipToBounds()
         .nestedScroll(bounce)
-        .graphicsLayer { translationY = bounce.offset.value }
+        .graphicsLayer { if (horizontal) translationX = bounce.offset.value else translationY = bounce.offset.value }
 }

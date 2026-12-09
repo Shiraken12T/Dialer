@@ -31,6 +31,8 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -47,6 +49,16 @@ fun ContentResolver.changes(uri: Uri): Flow<Unit> = callbackFlow {
     awaitClose { unregisterContentObserver(observer) }
 }.conflate()
 
+/**
+ * First value straight away, then later bursts settled for [ms]: a merge or sync fires dozens of
+ * change events in a row, and reloading the whole phone book for each one stalls the app.
+ */
+@OptIn(kotlinx.coroutines.FlowPreview::class)
+fun <T> Flow<T>.settle(ms: Long): Flow<T> = kotlinx.coroutines.flow.flow {
+    var first = true
+    emitAll(this@settle.debounce { if (first) { first = false; 0L } else ms })
+}
+
 class ContactsRepository(private val context: Context) {
     private val resolver = context.contentResolver
 
@@ -54,6 +66,7 @@ class ContactsRepository(private val context: Context) {
 
     fun observeContacts(): Flow<List<Contact>> = if (DemoData.enabled) DemoData.contacts() else
         resolver.changes(ContactsContract.Contacts.CONTENT_URI)
+            .settle(400)
             .map { if (canRead()) queryContacts() else emptyList() }
             .flowOn(Dispatchers.IO)
 
@@ -216,7 +229,25 @@ class ContactsRepository(private val context: Context) {
         val app = pkg?.let { p -> appNames.getOrPut(p) { SocialActions.appLabel(context, p) } }
             ?: accountType?.substringAfterLast('.')?.replaceFirstChar { it.uppercase() } ?: "App"
         val detail = data4?.takeIf { it.isNotBlank() && it != summary } ?: data1.substringBefore('@')
-        return ConnectedAction(id, mime, pkg, app, summary, detail)
+        return ConnectedAction(id, mime, pkg, app, summary, detail, data1)
+    }
+
+    /** Everyone with a birthday saved: (contact, birthday text as stored, e.g. "1994-04-12" or "--04-12"). */
+    suspend fun birthdays(): List<Pair<Contact, String>> = withContext(Dispatchers.IO) {
+        if (DemoData.enabled) return@withContext DemoData.birthdays()
+        if (!canRead()) return@withContext emptyList()
+        val dates = HashMap<Long, String>()
+        resolver.query(
+            ContactsContract.Data.CONTENT_URI,
+            arrayOf(ContactsContract.Data.CONTACT_ID, Event.START_DATE),
+            "${ContactsContract.Data.MIMETYPE} = ? AND ${Event.TYPE} = ?",
+            arrayOf(Event.CONTENT_ITEM_TYPE, Event.TYPE_BIRTHDAY.toString()), null,
+        )?.use { c -> while (c.moveToNext()) c.getString(1)?.takeIf { it.isNotBlank() }?.let { dates[c.getLong(0)] = it } }
+        if (dates.isEmpty()) return@withContext emptyList()
+        dates.mapNotNull { (id, date) ->
+            val d = detail(id) ?: return@mapNotNull null
+            Contact(d.id, d.lookupKey, d.name, d.photoUri, d.starred, d.phones) to date
+        }
     }
 
     suspend fun findByNumber(number: String): Contact? = withContext(Dispatchers.IO) {
@@ -242,23 +273,42 @@ class ContactsRepository(private val context: Context) {
      * Merges contacts into one. On the device this links their raw contacts (the same thing the
      * system "link contacts" does), so every account keeps its own copy and nothing is deleted.
      */
-    suspend fun merge(contactIds: List<Long>): Boolean = withContext(Dispatchers.IO) {
-        if (contactIds.size < 2) return@withContext false
-        if (DemoData.enabled) { DemoData.merge(contactIds); return@withContext true }
-        val raw = contactIds.flatMap { id ->
-            resolver.query(RawContacts.CONTENT_URI, arrayOf(RawContacts._ID), "${RawContacts.CONTACT_ID}=? AND ${RawContacts.DELETED}=0", arrayOf(id.toString()), null)
-                ?.use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }.orEmpty()
-        }.distinct()
-        if (raw.size < 2) return@withContext false
-        val ops = ArrayList<ContentProviderOperation>()
-        for (i in raw.indices) for (j in i + 1 until raw.size) {
-            ops += ContentProviderOperation.newUpdate(ContactsContract.AggregationExceptions.CONTENT_URI)
-                .withValue(ContactsContract.AggregationExceptions.TYPE, ContactsContract.AggregationExceptions.TYPE_KEEP_TOGETHER)
-                .withValue(ContactsContract.AggregationExceptions.RAW_CONTACT_ID1, raw[i])
-                .withValue(ContactsContract.AggregationExceptions.RAW_CONTACT_ID2, raw[j])
-                .build()
+    suspend fun merge(contactIds: List<Long>): Boolean = mergeGroups(listOf(contactIds)) > 0
+
+    /**
+     * Links each group of contacts into one card. All groups go in a single batch, so the contacts
+     * provider re-aggregates once instead of once per group. Returns how many groups were merged.
+     */
+    suspend fun mergeGroups(groups: List<List<Long>>): Int = withContext(Dispatchers.IO) {
+        val real = groups.map { it.distinct() }.filter { it.size >= 2 }
+        if (real.isEmpty()) return@withContext 0
+        if (DemoData.enabled) { real.forEach { DemoData.merge(it) }; return@withContext real.size }
+        // One query for every contact's raw contacts.
+        val ids = real.flatten().distinct()
+        val rawByContact = HashMap<Long, MutableList<Long>>()
+        ids.chunked(400).forEach { chunk ->
+            resolver.query(
+                RawContacts.CONTENT_URI, arrayOf(RawContacts._ID, RawContacts.CONTACT_ID),
+                "${RawContacts.DELETED}=0 AND ${RawContacts.CONTACT_ID} IN (${chunk.joinToString(",")})", null, null,
+            )?.use { c -> while (c.moveToNext()) rawByContact.getOrPut(c.getLong(1)) { mutableListOf() } += c.getLong(0) }
         }
-        runCatching { resolver.applyBatch(ContactsContract.AUTHORITY, ops); true }.getOrDefault(false)
+        val ops = ArrayList<ContentProviderOperation>()
+        var merged = 0
+        for (group in real) {
+            val raw = group.flatMap { rawByContact[it].orEmpty() }.distinct()
+            if (raw.size < 2) continue
+            merged++
+            // Keeping every raw contact together with the first is enough: aggregation is transitive.
+            for (j in 1 until raw.size) {
+                ops += ContentProviderOperation.newUpdate(ContactsContract.AggregationExceptions.CONTENT_URI)
+                    .withValue(ContactsContract.AggregationExceptions.TYPE, ContactsContract.AggregationExceptions.TYPE_KEEP_TOGETHER)
+                    .withValue(ContactsContract.AggregationExceptions.RAW_CONTACT_ID1, raw[0])
+                    .withValue(ContactsContract.AggregationExceptions.RAW_CONTACT_ID2, raw[j])
+                    .build()
+            }
+        }
+        if (ops.isEmpty()) return@withContext 0
+        runCatching { resolver.applyBatch(ContactsContract.AUTHORITY, ops); merged }.getOrDefault(0)
     }
 
     /** Sets the contact's ringtone: a URI string, null for the default, or "silent". */

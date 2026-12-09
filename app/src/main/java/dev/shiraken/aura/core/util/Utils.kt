@@ -18,7 +18,8 @@ import java.util.Locale
 object PhoneFormat {
     private var countryIso: String? = null
 
-    private fun iso(context: Context): String = countryIso ?: run {
+    /** This phone's country, e.g. "IN": network, then SIM, then the language setting. */
+    fun iso(context: Context): String = countryIso ?: run {
         val tm = context.getSystemService(TelephonyManager::class.java)
         val c = (tm?.networkCountryIso?.takeIf { it.isNotBlank() } ?: tm?.simCountryIso?.takeIf { it.isNotBlank() }
             ?: Locale.getDefault().country).uppercase()

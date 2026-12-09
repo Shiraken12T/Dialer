@@ -32,14 +32,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val permissionTick = MutableStateFlow(0)
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val contacts: StateFlow<List<Contact>> = permissionTick
+    private val allContacts: StateFlow<List<Contact>> = permissionTick
         .flatMapLatest { c.contacts.observeContacts() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** Everyone except private contacts: what every list, search and picker shows. */
+    val contacts: StateFlow<List<Contact>> = combine(allContacts, dev.shiraken.aura.data.ContactMeta.all) { list, meta ->
+        if (meta.values.none { it.private }) list
+        else list.filterNot { meta[dev.shiraken.aura.data.ContactMeta.keyOf(it)]?.private == true }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Private contacts, shown only after the screen lock is confirmed. */
+    val privateContacts: StateFlow<List<Contact>> = combine(allContacts, dev.shiraken.aura.data.ContactMeta.all) { list, meta ->
+        list.filter { meta[dev.shiraken.aura.data.ContactMeta.keyOf(it)]?.private == true }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val calls: StateFlow<List<CallEntry>> = permissionTick
+    private val allCalls: StateFlow<List<CallEntry>> = permissionTick
         .flatMapLatest { c.callLog.observe() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Call history without private contacts' calls. */
+    val calls: StateFlow<List<CallEntry>> = combine(allCalls, privateContacts) { list, hidden ->
+        if (hidden.isEmpty()) list
+        else {
+            val numbers = hidden.flatMap { p -> p.phones.map { dev.shiraken.aura.core.util.PhoneFormat.normalize(it.number).takeLast(9) } }.toHashSet()
+            list.filterNot { dev.shiraken.aura.core.util.PhoneFormat.normalize(it.number).takeLast(9) in numbers }
+        }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val settings: StateFlow<Settings?> = c.settings.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -62,6 +82,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setStarred(id: Long, starred: Boolean) = viewModelScope.launch { c.contacts.setStarred(id, starred) }
     fun mergeContacts(ids: List<Long>, done: (Boolean) -> Unit = {}) = viewModelScope.launch { done(c.contacts.merge(ids)) }
+    fun mergeGroups(groups: List<List<Long>>, done: (Int) -> Unit = {}) = viewModelScope.launch { done(c.contacts.mergeGroups(groups)) }
     fun setRingtone(id: Long, uri: String?) = viewModelScope.launch { c.contacts.setRingtone(id, uri) }
 
     fun deleteContact(id: Long, lookup: String) = viewModelScope.launch { c.contacts.delete(id, lookup) }

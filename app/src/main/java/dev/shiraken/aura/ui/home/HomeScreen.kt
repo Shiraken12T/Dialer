@@ -97,6 +97,7 @@ import dev.shiraken.aura.core.design.SearchField
 import dev.shiraken.aura.core.design.Txt
 import dev.shiraken.aura.core.design.pressable
 import dev.shiraken.aura.core.util.PhoneFormat
+import dev.shiraken.aura.container
 import dev.shiraken.aura.data.Contact
 import dev.shiraken.aura.data.Settings
 import dev.shiraken.aura.data.StartTab
@@ -132,6 +133,8 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val contacts by vm.contacts.collectAsStateWithLifecycle()
     val calls by vm.calls.collectAsStateWithLifecycle()
+    val padContext = androidx.compose.ui.platform.LocalContext.current
+    val openPrivate = dev.shiraken.aura.ui.contacts.rememberPrivateUnlock { nav.navigate(Routes.PRIVATE) }
     val profile by vm.profile.collectAsStateWithLifecycle()
 
     val startPage = remember { settings.startTab.ordinal }
@@ -157,6 +160,21 @@ fun HomeScreen(
     BackHandler(enabled = dialOpen || query.isNotEmpty()) {
         if (dialOpen) dialOpen = false else query = ""
     }
+
+    // Multi-select: long-press a contact or call to start; the tab bar becomes a selection bar.
+    var contactSel by remember { mutableStateOf(setOf<Long>()) }
+    var callSel by remember { mutableStateOf(setOf<String>()) }
+    var visibleContactIds by remember { mutableStateOf(emptyList<Long>()) }
+    var visibleGroups by remember { mutableStateOf(emptyList<dev.shiraken.aura.data.CallGroup>()) }
+    var recentsMenu by remember { mutableStateOf<String?>(null) }
+    var confirmSel by remember { mutableStateOf<String?>(null) } // "delete" | "merge" | "deleteCalls"
+    fun clearSelection() { contactSel = emptySet(); callSel = emptySet() }
+    val selecting = contactSel.isNotEmpty() || callSel.isNotEmpty()
+    BackHandler(enabled = selecting && !dialOpen) { clearSelection() }
+    LaunchedEffect(pager.currentPage) { clearSelection() }
+    // Drop selections whose rows went away (deleted, merged, filtered out).
+    LaunchedEffect(visibleContactIds) { contactSel = contactSel.intersect(visibleContactIds.toSet()) }
+    LaunchedEffect(visibleGroups) { callSel = callSel.intersect(visibleGroups.map { it.key }.toSet()) }
 
     // Collapsing header: derived from each list's real scroll position, so it can never drift.
     // The big title shrinks into a compact bar and the bar turns to frosted glass as content
@@ -206,7 +224,14 @@ fun HomeScreen(
                 val pad = PaddingValues(top = statusTop + expandedH, bottom = 120.dp)
                 when (page) {
                     0 -> FavoritesPage(vm, contacts, calls, pad, onOpen = { nav.navigate(Routes.contact(it)) }, onCall = caller::call, gridState = favState)
-                    1 -> RecentsPage(vm, pad, onOpenContact = { nav.navigate(Routes.contact(it)) }, onOpenNumber = { nav.navigate(Routes.number(it)) }, onCall = caller::call, listState = recentState)
+                    1 -> RecentsPage(
+                        vm, pad, onOpenContact = { nav.navigate(Routes.contact(it)) }, onOpenNumber = { nav.navigate(Routes.number(it)) }, onCall = caller::call, listState = recentState,
+                        selection = callSel,
+                        onToggleSelect = { k -> callSel = if (k in callSel) callSel - k else callSel + k },
+                        onVisible = { visibleGroups = it },
+                        menuRequest = recentsMenu,
+                        onMenuRequestHandled = { recentsMenu = null },
+                    )
                     else -> ContactsPage(
                         contacts = contacts,
                         profileName = profile.name,
@@ -217,6 +242,9 @@ fun HomeScreen(
                         onProfile = { nav.navigate(Routes.PROFILE) },
                         onDuplicates = { nav.navigate(Routes.DUPLICATES) },
                         state = contactState,
+                        selection = contactSel,
+                        onToggleSelect = { id -> contactSel = if (id in contactSel) contactSel - id else contactSel + id },
+                        onVisibleIds = { visibleContactIds = it },
                     )
                 }
             }
@@ -245,9 +273,79 @@ fun HomeScreen(
             onProfile = { nav.navigate(Routes.PROFILE) },
         )
 
+        // Selection bar, in place of the tab bar while selecting.
+        AnimatedVisibility(
+            selecting && !dialOpen,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(motion.quick()) + slideInVertically(motion.soft<IntOffset>()) { it / 2 },
+            exit = fadeOut(motion.quick()) + slideOutVertically(motion.quick<IntOffset>()) { it / 2 },
+        ) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val bar = Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 16.dp)
+            if (contactSel.isNotEmpty()) {
+                val chosen = contacts.filter { it.id in contactSel }
+                val allStarred = chosen.isNotEmpty() && chosen.all { it.starred }
+                dev.shiraken.aura.ui.common.SelectionBar(
+                    backdrop = backdrop,
+                    count = contactSel.size,
+                    allSelected = visibleContactIds.isNotEmpty() && contactSel.containsAll(visibleContactIds),
+                    onClose = ::clearSelection,
+                    onSelectAll = { contactSel = if (contactSel.containsAll(visibleContactIds)) emptySet() else visibleContactIds.toSet() },
+                    actions = listOfNotNull(
+                        dev.shiraken.aura.ui.common.SelectionAction(if (allStarred) AuraIcons.Star else AuraIcons.StarFilled, if (allStarred) "Unstar" else "Favourite") {
+                            chosen.forEach { vm.setStarred(it.id, !allStarred) }
+                            clearSelection()
+                        },
+                        dev.shiraken.aura.ui.common.SelectionAction(AuraIcons.Share, "Share") {
+                            scope.launch {
+                                val cards = chosen.mapNotNull { context.container.contacts.vcard(it.lookupKey) }
+                                if (cards.isNotEmpty()) dev.shiraken.aura.ui.Actions.shareVCard(context, cards.joinToString("\n"), if (cards.size == 1) chosen.first().name else "${cards.size} contacts")
+                            }
+                        },
+                        dev.shiraken.aura.ui.common.SelectionAction(AuraIcons.Lock, "Private") {
+                            chosen.forEach { dev.shiraken.aura.data.ContactMeta.setPrivate(dev.shiraken.aura.data.ContactMeta.keyOf(it), true) }
+                            android.widget.Toast.makeText(context, "${chosen.size} made private. Settings → Private contacts.", android.widget.Toast.LENGTH_LONG).show()
+                            clearSelection()
+                        },
+                        if (contactSel.size >= 2) dev.shiraken.aura.ui.common.SelectionAction(AuraIcons.Merge, "Merge") { confirmSel = "merge" } else null,
+                        dev.shiraken.aura.ui.common.SelectionAction(AuraIcons.Trash, "Delete", danger = true) { confirmSel = "delete" },
+                    ),
+                    modifier = bar,
+                )
+            } else {
+                val chosen = visibleGroups.filter { it.key in callSel }
+                val numbers = chosen.map { it.number }.filter { it.isNotBlank() }.distinctBy { PhoneFormat.normalize(it).takeLast(9) }
+                dev.shiraken.aura.ui.common.SelectionBar(
+                    backdrop = backdrop,
+                    count = callSel.size,
+                    allSelected = visibleGroups.isNotEmpty() && callSel.size == visibleGroups.size,
+                    onClose = ::clearSelection,
+                    onSelectAll = { callSel = if (callSel.size == visibleGroups.size) emptySet() else visibleGroups.map { it.key }.toSet() },
+                    actions = listOfNotNull(
+                        if (numbers.size == 1) dev.shiraken.aura.ui.common.SelectionAction(AuraIcons.Message, "Message") {
+                            dev.shiraken.aura.ui.Actions.sms(context, numbers.first())
+                        } else null,
+                        if (numbers.isNotEmpty()) dev.shiraken.aura.ui.common.SelectionAction(AuraIcons.Clipboard, "Copy") {
+                            dev.shiraken.aura.ui.Actions.copy(context, "Numbers", numbers.joinToString("\n"))
+                        } else null,
+                        if (numbers.isNotEmpty()) dev.shiraken.aura.ui.common.SelectionAction(AuraIcons.Block, "Block") {
+                            numbers.forEach { vm.block(it) }
+                            android.widget.Toast.makeText(context, if (numbers.size == 1) "Number blocked" else "${numbers.size} numbers blocked", android.widget.Toast.LENGTH_SHORT).show()
+                            clearSelection()
+                        } else null,
+                        if (callSel.size == 1) dev.shiraken.aura.ui.common.SelectionAction(AuraIcons.More, "More") {
+                            recentsMenu = callSel.first(); clearSelection()
+                        } else null,
+                        dev.shiraken.aura.ui.common.SelectionAction(AuraIcons.Trash, "Delete", danger = true) { confirmSel = "deleteCalls" },
+                    ),
+                    modifier = bar,
+                )
+            }
+        }
+
         // Bottom navigation + dial FAB
         AnimatedVisibility(
-            !dialOpen,
+            !dialOpen && !selecting,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = fadeIn(motion.quick()) + slideInVertically(motion.soft<IntOffset>()) { it / 2 },
             exit = fadeOut(motion.quick()) + slideOutVertically(motion.quick<IntOffset>()) { it / 2 },
@@ -277,6 +375,38 @@ fun HomeScreen(
             }
         }
 
+        confirmSel?.let { what ->
+            val n = if (what == "deleteCalls") callSel.size else contactSel.size
+            dev.shiraken.aura.core.design.AuraDialog(
+                title = when (what) {
+                    "merge" -> "Merge $n contacts?"
+                    "delete" -> if (n == 1) "Delete contact?" else "Delete $n contacts?"
+                    else -> if (n == 1) "Delete from history?" else "Delete $n from history?"
+                },
+                onDismiss = { confirmSel = null },
+                confirmText = if (what == "merge") "Merge" else "Delete",
+                danger = what != "merge",
+                onConfirm = {
+                    when (what) {
+                        "merge" -> vm.mergeContacts(contactSel.toList())
+                        "delete" -> contacts.filter { it.id in contactSel }.forEach { vm.deleteContact(it.id, it.lookupKey) }
+                        else -> vm.deleteCalls(visibleGroups.filter { it.key in callSel }.flatMap { g -> g.calls.map { it.id } })
+                    }
+                    confirmSel = null
+                    clearSelection()
+                },
+            ) {
+                Txt(
+                    when (what) {
+                        "merge" -> "They become one contact with all their numbers and details."
+                        "delete" -> "They're removed from your phone and synced accounts. This can't be undone."
+                        else -> "Those calls are removed from your call history."
+                    },
+                    color = c.textMuted,
+                )
+            }
+        }
+
         // Dial pad: rendered in the window overlay layer, so it can blur the whole app beneath it
         // (header, lists, bar) instead of only the part recorded for the floating glass.
         val dialState = remember { MutableTransitionState(false) }
@@ -289,11 +419,30 @@ fun HomeScreen(
                         Box(Modifier.fillMaxSize().backdropBlur(root, blur = 30.dp, tintAlpha = if (c.isDark) 0.5f else 0.55f).pressable(pressedScale = 1f, overlay = false) { dialOpen = false })
                         DialerPanel(
                             number = dialNumber,
-                            onNumberChange = { dialNumber = it.take(40) },
+                            onNumberChange = {
+                                // A secret code with * or # opens private contacts as soon as it's typed.
+                                if (it == settings.privateCode && dev.shiraken.aura.data.opensWhenTyped(it)) {
+                                    dialNumber = ""
+                                    dialOpen = false
+                                    openPrivate()
+                                } else if (dev.shiraken.aura.ui.dialer.SpecialCodes.handle(padContext, it, dev.shiraken.aura.BuildConfig.DEMO)) {
+                                    // Phone secret code (*#*#…#*#*, *#06#, *#07#): runs as soon as it's typed.
+                                    dialNumber = ""
+                                } else dialNumber = it.take(40)
+                            },
                             contacts = contacts,
                             calls = calls,
                             settings = settings,
-                            onCall = { caller.call(it) },
+                            onCall = {
+                                // A numbers-only secret code opens private contacts on the call button.
+                                if (PhoneFormat.dialable(it) == settings.privateCode) {
+                                    dialNumber = ""
+                                    dialOpen = false
+                                    openPrivate()
+                                } else if (dev.shiraken.aura.ui.dialer.SpecialCodes.handle(padContext, PhoneFormat.dialable(it), dev.shiraken.aura.BuildConfig.DEMO)) {
+                                    dialNumber = ""
+                                } else caller.call(it)
+                            },
                             onOpenContact = { dialOpen = false; nav.navigate(Routes.contact(it)) },
                             onCreateContact = { dialOpen = false; nav.navigate(Routes.newContact(it)) },
                             onClose = { dialOpen = false },
@@ -481,6 +630,7 @@ private fun SearchResults(query: String, contacts: List<Contact>, top: androidx.
     val results = remember(q, contacts) {
         contacts.filter { ct ->
             ct.name.lowercase().contains(q) ||
+                dev.shiraken.aura.data.ContactMeta.matches(ct, q) ||
                 (digits.length >= 2 && ct.phones.any { PhoneFormat.normalize(it.number).contains(digits) })
         }
     }

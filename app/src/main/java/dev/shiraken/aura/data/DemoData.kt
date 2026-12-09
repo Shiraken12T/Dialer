@@ -55,6 +55,8 @@ object DemoData {
 
     fun detail(id: Long): ContactDetail? = details.value.firstOrNull { it.id == id }
 
+    fun birthdays(): List<Pair<Contact, String>> = details.value.filter { it.birthday.isNotBlank() }.map { contactOf(it) to it.birthday }
+
     fun findByNumber(number: String): Contact? =
         details.value.firstOrNull { d -> d.phones.any { PhoneFormat.same(it.number, number) } }?.let(::contactOf)
 

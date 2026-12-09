@@ -50,6 +50,9 @@ object Routes {
     const val BACKUP = "backup"
     const val DUPLICATES = "duplicates"
     const val EMERGENCY = "emergency"
+    const val QUICK_REPLIES = "quickreplies"
+    const val PRIVATE = "private"
+    const val REMINDERS = "reminders"
     fun contact(id: Long) = "detail?id=$id"
     fun number(number: String) = "detail?number=${Uri.encode(number)}"
     fun newContact(number: String? = null) = "edit" + (number?.let { "?number=${Uri.encode(it)}" } ?: "")
@@ -119,6 +122,12 @@ fun AppNavigation(settings: Settings, dialRequest: DialRequest?, onDialRequestCo
         composable(Routes.BACKUP) { dev.shiraken.aura.ui.settings.BackupScreen(vm = vm, settings = settings, onBack = { nav.popBackStack() }) }
         composable(Routes.VOICEMAIL) { dev.shiraken.aura.ui.settings.VoicemailScreen(vm = vm, settings = settings, onBack = { nav.popBackStack() }) }
         composable(Routes.EMERGENCY) { dev.shiraken.aura.ui.settings.EmergencyScreen(vm = vm, settings = settings, onBack = { nav.popBackStack() }) }
+        composable(Routes.PRIVATE) {
+            val caller = LocalCaller.current
+            dev.shiraken.aura.ui.contacts.PrivateContactsScreen(vm = vm, onOpen = { nav.navigate(Routes.contact(it)) }, onCall = { caller.call(it) }, onBack = { nav.popBackStack() })
+        }
+        composable(Routes.REMINDERS) { dev.shiraken.aura.ui.common.RemindersScreen(onBack = { nav.popBackStack() }) }
+        composable(Routes.QUICK_REPLIES) { dev.shiraken.aura.ui.settings.QuickRepliesScreen(vm = vm, settings = settings, onBack = { nav.popBackStack() }) }
         composable(Routes.SPEED_DIAL) { SpeedDialScreen(vm = vm, settings = settings, onBack = { nav.popBackStack() }) }
     }
 

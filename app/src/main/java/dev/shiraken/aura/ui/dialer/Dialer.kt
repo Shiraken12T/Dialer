@@ -1,5 +1,7 @@
 package dev.shiraken.aura.ui.dialer
 
+import dev.shiraken.aura.core.design.glideFling
+import dev.shiraken.aura.core.design.bounceScroll
 import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
@@ -261,8 +263,10 @@ fun DialerPanel(
                 .weight(1f)
                 .fillMaxWidth()
                 .graphicsLayer { alpha = 0.999f }
-                .drawBehind { drawRect(c.bg, alpha = surfaceAlpha) },
+                .drawBehind { drawRect(c.bg, alpha = surfaceAlpha) }
+                .bounceScroll(),
             reverseLayout = true,
+            flingBehavior = glideFling(),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         ) {
             if (number.isNotEmpty() && suggestions.none { PhoneFormat.same(it.number, number) }) {

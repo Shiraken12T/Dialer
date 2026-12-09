@@ -260,7 +260,7 @@ fun ProfileScreen(vm: AppViewModel, onBack: () -> Unit) {
 
     if (socialPicker) {
         AuraSheet(onDismiss = { socialPicker = false }, title = "Add social profile") { dismiss ->
-            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.heightIn(max = 460.dp).bounceScroll().verticalScroll(rememberScrollState(), flingBehavior = glideFling())) {
                 SocialNetwork.entries.forEach { n ->
                     Row(
                         Modifier.fillMaxWidth().pressable(pressedScale = 0.985f) { socials = socials + SocialProfile(n, ""); dismiss() }.padding(horizontal = 20.dp, vertical = 9.dp),

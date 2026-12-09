@@ -99,11 +99,20 @@ fun RecentsPage(
     onOpenNumber: (String) -> Unit,
     onCall: (String) -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    /** Keys of selected call groups; empty when not selecting. */
+    selection: Set<String> = emptySet(),
+    onToggleSelect: (String) -> Unit = {},
+    /** The groups currently listed (after the filter), for "Select all" and the bar's actions. */
+    onVisible: (List<CallGroup>) -> Unit = {},
+    /** Set by the selection bar's "More": open the menu for this group. */
+    menuRequest: String? = null,
+    onMenuRequestHandled: () -> Unit = {},
 ) {
     val groups by vm.groupedCalls.collectAsStateWithLifecycle()
     val contacts by vm.contacts.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
     var menuFor by remember { mutableStateOf<CallGroup?>(null) }
+    var remindFor by remember { mutableStateOf<CallGroup?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val motion = Aura.motion
@@ -115,6 +124,14 @@ fun RecentsPage(
         m
     }
     fun contactFor(number: String): Contact? = byNumber[PhoneFormat.normalize(number).takeLast(9)]
+
+    // Spam / fraud tag for numbers not in contacts (the most serious one).
+    val spam by dev.shiraken.aura.data.SpamList.numbers.collectAsStateWithLifecycle()
+    val homeIso = remember { PhoneFormat.iso(context) }
+    fun tagFor(g: CallGroup, isContact: Boolean): dev.shiraken.aura.data.CallWarning? =
+        dev.shiraken.aura.data.SpamCheck.check(g.number, homeIso, isContact, reportedSpam = dev.shiraken.aura.data.SpamList.keyOf(g.number) in spam)
+            .filter { it.level != dev.shiraken.aura.data.WarnLevel.INFO }
+            .maxByOrNull { it.level }
 
     var expanded by remember { mutableStateOf(setOf<String>()) }
     // Filters apply to the calls inside each group, so a person's missed calls still show under "Missed".
@@ -130,6 +147,12 @@ fun RecentsPage(
             val calls = g.calls.filter { keep(it.type) }
             if (calls.isEmpty()) null else g.copy(latest = calls.first(), calls = calls)
         }
+    }
+    androidx.compose.runtime.LaunchedEffect(filtered) { onVisible(filtered) }
+    androidx.compose.runtime.LaunchedEffect(menuRequest) {
+        val key = menuRequest ?: return@LaunchedEffect
+        menuFor = filtered.firstOrNull { it.key == key }
+        onMenuRequestHandled()
     }
     val sections = remember(filtered) { filtered.groupBy { Format.dayKey(it.latest.date) }.entries.toList() }
 
@@ -164,7 +187,9 @@ fun RecentsPage(
                 }
                 items(list, key = { it.key }, contentType = { "call" }) { g ->
                     val contact = contactFor(g.number)
+                    val selecting = selection.isNotEmpty()
                     SwipeRow(
+                        enabled = !selecting,
                         onSwipeRight = { if (g.number.isNotBlank()) onCall(g.number) },
                         onSwipeLeft = { vm.deleteCalls(g.calls.map { it.id }) },
                         modifier = if (motion.enabled) Modifier.animateItem() else Modifier,
@@ -175,11 +200,15 @@ fun RecentsPage(
                             photo = contact?.photoUri ?: g.photoUri,
                             onClick = {
                                 when {
+                                    selecting -> onToggleSelect(g.key)
                                     contact != null -> onOpenContact(contact.id)
                                     g.number.isNotBlank() -> onOpenNumber(g.number)
                                 }
                             },
-                            onLongClick = { menuFor = g },
+                            // Long-press starts selecting; the old menu is under "More" in the bar.
+                            onLongClick = { onToggleSelect(g.key) },
+                            selected = g.key in selection,
+                            tag = remember(g.number, contact != null, spam) { tagFor(g, contact != null) },
                             onCall = { onCall(g.number) },
                             expanded = g.key in expanded,
                             onToggle = { expanded = if (g.key in expanded) expanded - g.key else expanded + g.key },
@@ -197,11 +226,28 @@ fun RecentsPage(
                 SettingRow("Call", icon = AuraIcons.Phone, iconTint = Aura.colors.success, onClick = { onCall(g.number); dismiss() })
                 SettingRow("Send message", icon = AuraIcons.Message, onClick = { Actions.sms(context, g.number); dismiss() })
                 SettingRow("Copy number", icon = AuraIcons.Clipboard, onClick = { Actions.copy(context, "Number", g.number); dismiss() })
+                SettingRow("Remind me to call", icon = AuraIcons.Bell, onClick = { remindFor = g; dismiss() })
                 if (contact == null) SettingRow("Add to contacts", icon = AuraIcons.UserPlus, onClick = { Actions.addToExisting(context, g.number); dismiss() })
+                if (contact == null) {
+                    SettingRow("Look up number", subtitle = "Search the web for who it is", icon = AuraIcons.Search, onClick = {
+                        dev.shiraken.aura.telecom.lookUpNumber(context, g.number); dismiss()
+                    })
+                    val isSpam = dev.shiraken.aura.data.SpamList.isSpam(g.number)
+                    SettingRow(
+                        if (isSpam) "Not spam" else "Report spam",
+                        subtitle = if (isSpam) "Remove the spam warning" else "Warn next time (or silence / decline it, in Settings)",
+                        icon = AuraIcons.Shield, iconTint = if (isSpam) Aura.colors.success else Aura.colors.warning,
+                        onClick = { dev.shiraken.aura.data.SpamList.report(g.number, !isSpam); dismiss() },
+                    )
+                }
                 SettingRow("Block number", icon = AuraIcons.Block, iconTint = Aura.colors.danger, onClick = { vm.block(g.number); dismiss() })
             }
             SettingRow("Delete from history", icon = AuraIcons.Trash, iconTint = Aura.colors.danger, onClick = { vm.deleteCalls(g.calls.map { it.id }); dismiss() })
         }
+    }
+
+    remindFor?.let { g ->
+        dev.shiraken.aura.ui.common.ReminderSheet(g.number, contactFor(g.number)?.name ?: g.name) { remindFor = null }
     }
 
     if (confirmClear) {
@@ -225,6 +271,8 @@ private fun CallRow(
     onCall: () -> Unit,
     expanded: Boolean = false,
     onToggle: () -> Unit = {},
+    selected: Boolean = false,
+    tag: dev.shiraken.aura.data.CallWarning? = null,
 ) {
     val c = Aura.colors
     val context = LocalContext.current
@@ -235,15 +283,28 @@ private fun CallRow(
         Modifier
             .fillMaxWidth()
             .background(c.bg)
+            .then(if (selected) Modifier.background(c.accent.copy(alpha = if (c.isDark) 0.16f else 0.10f)) else Modifier)
             .pressable(pressedScale = 0.985f, onLongClick = onLongClick, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(displayName, photo, size = 46.dp, seed = displayName ?: g.number)
+        dev.shiraken.aura.ui.common.SelectableAvatar(selected, 46.dp) { Avatar(displayName, photo, size = 46.dp, seed = displayName ?: g.number) }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Txt(title, style = Aura.type.subtitle, color = if (missed) c.danger else c.text, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                if (tag != null) {
+                    val tint = when (tag.level) {
+                        dev.shiraken.aura.data.WarnLevel.DANGER -> c.danger
+                        dev.shiraken.aura.data.WarnLevel.CAUTION -> c.warning
+                        else -> c.success
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Txt(
+                        tag.short, style = Aura.type.caption, color = tint, maxLines = 1,
+                        modifier = Modifier.clip(CircleShape).background(tint.copy(alpha = 0.16f)).padding(horizontal = 7.dp, vertical = 1.dp),
+                    )
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // The latest few calls' directions, newest first, like "↙ ↗ ✕".
@@ -312,6 +373,7 @@ private fun CallRow(
  */
 @Composable
 fun SwipeRow(
+    enabled: Boolean = true,
     onSwipeRight: () -> Unit,
     onSwipeLeft: () -> Unit,
     modifier: Modifier = Modifier,
@@ -347,7 +409,8 @@ fun SwipeRow(
         Box(
             Modifier
                 .graphicsLayer { translationX = offset.value }
-                .pointerInput(Unit) {
+                .pointerInput(enabled) {
+                    if (!enabled) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragEnd = {
                             val p = offset.value / width

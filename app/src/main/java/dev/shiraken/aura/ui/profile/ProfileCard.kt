@@ -1,5 +1,7 @@
 package dev.shiraken.aura.ui.profile
 
+import dev.shiraken.aura.core.design.glideFling
+import dev.shiraken.aura.core.design.bounceScroll
 import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -289,7 +291,7 @@ private fun DrawScope.accentFill(accent: Color, t: Float) {
 @Composable
 fun CardStylePicker(profile: Profile, onPick: (CardStyle) -> Unit, onPickPhoto: () -> Unit) {
     val c = Aura.colors
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)) {
+    LazyRow(modifier = Modifier.fillMaxWidth().bounceScroll(horizontal = true), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)) {
         item(key = "photo") {
             StyleTile("Photo", selected = profile.cardStyle == "photo", onClick = { if (profile.cardImage != null && profile.cardStyle != "photo") onPick(CardStyle.PHOTO) else onPickPhoto() }) {
                 if (profile.cardImage != null) {
@@ -404,7 +406,7 @@ fun QrPopup(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (tabs.size > 1) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LazyRow(modifier = Modifier.fillMaxWidth().bounceScroll(horizontal = true), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(tabs.size) { i -> Chip(tabs[i].first, selected = i == tab, onClick = { tab = i }) }
                     }
                     Spacer(Modifier.height(16.dp))

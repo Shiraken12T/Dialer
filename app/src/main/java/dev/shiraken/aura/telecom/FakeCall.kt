@@ -70,7 +70,7 @@ object FakeCall {
         return CallUi(
             id = nextId--, number = number, name = contact?.name, photoUri = contact?.photoUri, phase = phase,
             connectedAt = 0L, isConference = false, participants = 0, canHold = true, canMerge = false,
-            canSwap = false, disconnectReason = null,
+            canSwap = false, disconnectReason = null, isContact = contact != null,
         )
     }
 
@@ -105,7 +105,8 @@ object FakeCall {
         }
     }
 
-    fun startIncoming(context: Context, number: String, afterMs: Long = 2500) {
+    /** [spoofed]: pretend the network flagged the caller ID as faked (to preview that warning). */
+    fun startIncoming(context: Context, number: String, afterMs: Long = 2500, spoofed: Boolean = false) {
         app = context.applicationContext
         pendingIncoming?.cancel()
         scheduledAt.value = System.currentTimeMillis() + afterMs
@@ -114,7 +115,7 @@ object FakeCall {
             scheduledAt.value = null
             if (lines.size >= MAX_LINES || busyWith(number)) return@launch
             val waiting = lines.isNotEmpty()
-            val l = Line(base(number, CallPhase.INCOMING), incoming = true)
+            val l = Line(base(number, CallPhase.INCOMING).copy(spoofed = spoofed), incoming = true)
             lines += l
             publish()
             l.ringer = Ringer(app).also { it.start(waiting = waiting, number = number) }
@@ -178,6 +179,8 @@ object FakeCall {
     }
 
     fun hangup(id: Int) { line(id)?.let { end(it, null) } }
+
+    fun silence(id: Int) { line(id)?.let { it.ringer?.stop(); it.ringer = null } }
 
     fun decline(id: Int) { line(id)?.let { end(it, null, declined = true) } }
 

@@ -37,6 +37,8 @@ import kotlinx.coroutines.launch
 class AuraInCallService : InCallService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var ringer: Ringer
+    /** The ringing call the user silenced (flip to silence); stays quiet until it stops ringing. */
+    private var silenced: Int? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -46,9 +48,13 @@ class AuraInCallService : InCallService() {
             CallManager.calls.collect { calls ->
                 // Notifications and the call island are driven app-wide by CallSurfaces.
                 val ringing = calls.firstOrNull { it.phase == CallPhase.INCOMING }
-                if (ringing != null) {
+                if (ringing != null && (ringing.id == silenced || CallGestures.quietSpam(ringing.number))) {
+                    ringer.stop()
+                } else if (ringing != null) {
+                    silenced = null
                     ringer.start(waiting = calls.any { it.phase == CallPhase.ACTIVE || it.phase == CallPhase.HOLDING }, number = ringing.number)
                 } else {
+                    silenced = null
                     ringer.stop()
                 }
             }
@@ -65,6 +71,11 @@ class AuraInCallService : InCallService() {
         }
         @Suppress("DEPRECATION")
         val ringing = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) call.details.state else call.state) == Call.STATE_RINGING
+        // A number you reported as spam, with "Decline" chosen: hang up before it ever shows.
+        if (ringing && CallGestures.spamAction == dev.shiraken.aura.data.SpamAction.DECLINE && dev.shiraken.aura.data.SpamList.isSpam(number)) {
+            call.reject(false, null)
+            return
+        }
         // Open the call screen ourselves instead of relying only on the full-screen notification:
         // that never shows if notifications or full-screen intents are denied, or the OEM blocks it.
         // A ringing call stays in the island only when the island can actually show it.
@@ -88,6 +99,11 @@ class AuraInCallService : InCallService() {
         @Suppress("DEPRECATION")
         super.onCallAudioStateChanged(audioState)
         CallManager.setAudio(audioState)
+    }
+
+    fun silence(id: Int) {
+        silenced = id
+        ringer.stop()
     }
 
     override fun onSilenceRinger() {

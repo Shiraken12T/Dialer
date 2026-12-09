@@ -123,6 +123,21 @@ object CallSurfaces {
                 // When the island is showing the ringing call, the notification stays quiet (no heads-up).
                 notifier.update(ringing ?: CallManager.primary(calls), ringing != null, quiet = ringing != null && IslandController.handlesIncoming(app))
                 CallRecorder.onCallsChanged(app, calls)
+                CallGestures.onRinging(app, ringing?.id, canAnswer = calls.none { it.phase == CallPhase.ACTIVE || it.phase == CallPhase.HOLDING || it.phase == CallPhase.DIALING })
+            }
+        }
+        scope.launch {
+            app.container.settings.settings.map { it.flipToSilence to it.raiseToAnswer }.distinctUntilChanged().collect { (flip, raise) ->
+                CallGestures.flipToSilence = flip
+                CallGestures.raiseToAnswer = raise
+            }
+        }
+        scope.launch {
+            app.container.settings.settings.map { it.spamAction }.distinctUntilChanged().collect { CallGestures.spamAction = it }
+        }
+        scope.launch {
+            app.container.settings.settings.map { it.birthdayReminders }.distinctUntilChanged().collect {
+                dev.shiraken.aura.data.Birthdays.setEnabled(app, it)
             }
         }
         scope.launch {

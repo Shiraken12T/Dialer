@@ -24,6 +24,15 @@ class CallLogRepository(private val context: Context) {
             .map { if (canRead()) query(null, null, limit) else emptyList() }
             .flowOn(Dispatchers.IO)
 
+    /** Calls with [number] since midnight. */
+    suspend fun countToday(number: String): Int {
+        if (number.isBlank()) return 0
+        val midnight = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        return forNumbers(listOf(number)).count { it.date >= midnight }
+    }
+
     suspend fun forNumbers(numbers: List<String>): List<CallEntry> = withContext(Dispatchers.IO) {
         if (DemoData.enabled) return@withContext DemoData.callLog.value.filter { e -> numbers.any { PhoneFormat.same(it, e.number) } }
         if (!canRead() || numbers.isEmpty()) return@withContext emptyList()

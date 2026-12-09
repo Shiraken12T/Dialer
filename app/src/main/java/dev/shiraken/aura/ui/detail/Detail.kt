@@ -116,6 +116,7 @@ private fun DetailContent(
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var showQr by remember { mutableStateOf(false) }
+    var remind by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
     val showTitle by remember { derivedStateOf { scroll.value > 300 } }
 
@@ -275,6 +276,11 @@ private fun DetailContent(
                 }
 
                 if (d != null) {
+                    SectionLabel("About them", Modifier.fillMaxWidth())
+                    TagsCard(dev.shiraken.aura.data.ContactMeta.keyOf(d.lookupKey, d.id), Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                }
+
+                if (d != null) {
                     SectionLabel("Ringtone", Modifier.fillMaxWidth())
                     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { RingtoneRow(vm, d) }
                 }
@@ -327,6 +333,10 @@ private fun DetailContent(
         }
     }
 
+    if (remind) {
+        primary?.let { n -> dev.shiraken.aura.ui.common.ReminderSheet(n, d?.name) { remind = false } } ?: run { remind = false }
+    }
+
     if (menu) {
         val nums = d?.phones?.map { it.number } ?: listOfNotNull(number)
         val share: () -> Unit = {
@@ -354,6 +364,20 @@ private fun DetailContent(
             ),
             actions = listOfNotNull(
                 d?.let { MenuAction(AuraIcons.Edit, "Edit contact") { nav.navigate(Routes.editContact(it.id)) } },
+                primary?.let { MenuAction(AuraIcons.Bell, "Remind me to call") { remind = true } },
+                d?.let { dd ->
+                    val key = dev.shiraken.aura.data.ContactMeta.keyOf(dd.lookupKey, dd.id)
+                    val isPrivate = dev.shiraken.aura.data.ContactMeta[key].private
+                    MenuAction(if (isPrivate) AuraIcons.Unlock else AuraIcons.Lock, if (isPrivate) "Remove from private" else "Make private") {
+                        dev.shiraken.aura.data.ContactMeta.setPrivate(key, !isPrivate)
+                        android.widget.Toast.makeText(
+                            context,
+                            if (isPrivate) "${dd.name} is visible again" else "${dd.name} is private. Find them in Settings → Private contacts.",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                        if (!isPrivate) nav.popBackStack()
+                    }
+                },
                 history.takeIf { it.isNotEmpty() }?.let { h -> MenuAction(AuraIcons.Clock, "Clear call history") { vm.deleteCalls(h.map { it.id }) } },
             ),
             danger = listOfNotNull(

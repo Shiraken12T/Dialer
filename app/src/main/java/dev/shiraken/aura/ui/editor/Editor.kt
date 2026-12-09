@@ -192,6 +192,14 @@ fun EditorScreen(contactId: Long?, prefillNumber: String?, onDone: (Long?) -> Un
                 }
             }
 
+            if (contactId == null) {
+                ScanButtons(onScanned = { sc ->
+                    vm.edit { it.applyScan(sc) }
+                    if (sc.company.isNotBlank() || sc.title.isNotBlank() || sc.address.isNotBlank() || sc.website.isNotBlank()) showMore = true
+                    Toast.makeText(context, "Filled in from the scan. Check the details before saving.", Toast.LENGTH_SHORT).show()
+                }, modifier = Modifier.padding(bottom = 4.dp))
+            }
+
             SectionLabel("Name", Modifier.padding(start = 0.dp))
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 AuraTextField(d.givenName, { v -> vm.edit { it.copy(givenName = v) } }, "First name", leading = AuraIcons.User,
@@ -322,7 +330,7 @@ fun EditorScreen(contactId: Long?, prefillNumber: String?, onDone: (Long?) -> Un
 
     socialPicker?.let { index ->
         AuraSheet(onDismiss = { socialPicker = null }, title = if (index < 0) "Add social profile" else "Change network") { dismiss ->
-            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.heightIn(max = 460.dp).bounceScroll().verticalScroll(rememberScrollState(), flingBehavior = glideFling())) {
                 SocialNetwork.entries.forEach { n ->
                     Row(
                         Modifier
@@ -435,3 +443,24 @@ private fun AddRow(label: String, modifier: Modifier = Modifier, onClick: () -> 
     }
 }
 
+
+/** Merges scanned details into the draft: fills empty fields and adds new numbers and emails. */
+private fun ContactDraft.applyScan(sc: dev.shiraken.aura.data.Scanned): ContactDraft {
+    val words = sc.name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val digits = { n: String -> n.filter(Char::isDigit).takeLast(9) }
+    val havePhones = phones.filter { it.value.isNotBlank() }
+    val newPhones = sc.phones.filter { p -> havePhones.none { digits(it.value) == digits(p) } }
+        .map { LabeledValue(it, android.provider.ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE, "") }
+    val newEmails = sc.emails.filter { e -> emails.none { it.value.equals(e, true) } }
+        .map { LabeledValue(it, android.provider.ContactsContract.CommonDataKinds.Email.TYPE_WORK, "") }
+    return copy(
+        givenName = givenName.ifBlank { words.firstOrNull().orEmpty() },
+        familyName = familyName.ifBlank { if (givenName.isBlank()) words.drop(1).joinToString(" ") else "" },
+        phones = (havePhones + newPhones).ifEmpty { phones },
+        emails = emails + newEmails,
+        company = company.ifBlank { sc.company },
+        title = title.ifBlank { sc.title },
+        address = address.ifBlank { sc.address },
+        website = website.ifBlank { sc.website },
+    )
+}

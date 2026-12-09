@@ -1,5 +1,7 @@
 package dev.shiraken.aura.telecom
 
+import dev.shiraken.aura.core.design.glideFling
+import dev.shiraken.aura.core.design.bounceScroll
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
@@ -483,8 +485,50 @@ private fun CallerHeader(call: CallUi, compact: Boolean, tiny: Boolean = false) 
             Spacer(Modifier.height(6.dp))
             ConferenceMembers(call)
         }
+        if (call.phase == CallPhase.INCOMING && !call.isConference) CallWarnings(call, compact = tiny)
         Spacer(Modifier.height(if (tiny) 8.dp else 12.dp))
         CallStatus(call)
+    }
+}
+
+/** Spam and fraud hints for an incoming caller, worked out on the phone (see [SpamCheck]). */
+@Composable
+private fun CallWarnings(call: CallUi, compact: Boolean) {
+    val c = Aura.colors
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val spam by dev.shiraken.aura.data.SpamList.numbers.collectAsStateWithLifecycle()
+    val callsToday by produceState(0, call.number) {
+        value = runCatching { context.container.callLog.countToday(call.number) }.getOrDefault(0) + 1
+    }
+    if (!call.lookedUp) return
+    val warnings = remember(call.number, call.isContact, call.spoofed, spam, callsToday) {
+        dev.shiraken.aura.data.SpamCheck.check(
+            call.number, PhoneFormat.iso(context), call.isContact,
+            reportedSpam = dev.shiraken.aura.data.SpamList.isSpam(call.number), spoofed = call.spoofed, callsToday = callsToday,
+        )
+    }
+    if (warnings.isEmpty()) return
+    Spacer(Modifier.height(10.dp))
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        (if (compact) warnings.sortedByDescending { it.level }.take(1) else warnings).forEach { w ->
+            val (tint, icon) = when (w.level) {
+                dev.shiraken.aura.data.WarnLevel.DANGER -> c.danger to AuraIcons.Block
+                dev.shiraken.aura.data.WarnLevel.CAUTION -> c.warning to AuraIcons.Shield
+                dev.shiraken.aura.data.WarnLevel.SAFE -> c.success to AuraIcons.Shield
+                dev.shiraken.aura.data.WarnLevel.INFO -> c.textMuted to AuraIcons.Info
+            }
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = if (w.level == dev.shiraken.aura.data.WarnLevel.DANGER) 0.24f else 0.16f))
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(icon, tint = tint, size = 16.dp)
+                Spacer(Modifier.width(6.dp))
+                Txt(w.text, style = Aura.type.label, color = if (w.level == dev.shiraken.aura.data.WarnLevel.INFO) c.text else tint)
+            }
+        }
     }
 }
 
@@ -589,18 +633,132 @@ private fun RecordingChip(rec: CallRecorder.Active) {
 
 @Composable
 private fun IncomingControls(call: CallUi) {
-    val c = Aura.colors
-    val motion = Aura.motion
     val context = androidx.compose.ui.platform.LocalContext.current
     // Null until the saved choice loads, so the wrong control never flashes up.
-    val style by remember { context.container.settings.settings.map { it.answerStyle } }
-        .collectAsStateWithLifecycle(initialValue = null)
-    when (style) {
-        null -> return
-        dev.shiraken.aura.data.AnswerStyle.SWIPE_UP -> return SwipeUpToAnswer(onAnswer = { CallManager.answer(call.id) }, onDecline = { CallManager.decline(call.id) })
-        dev.shiraken.aura.data.AnswerStyle.SWIPE_SIDE -> return SlideToAnswer(onAnswer = { CallManager.answer(call.id) }, onDecline = { CallManager.decline(call.id) })
-        dev.shiraken.aura.data.AnswerStyle.BUTTONS -> Unit
+    val settings by remember { context.container.settings.settings }.collectAsStateWithLifecycle(initialValue = null)
+    val s = settings ?: return
+    var replying by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        when (s.answerStyle) {
+            dev.shiraken.aura.data.AnswerStyle.SWIPE_UP -> SwipeUpToAnswer(onAnswer = { CallManager.answer(call.id) }, onDecline = { CallManager.decline(call.id) })
+            dev.shiraken.aura.data.AnswerStyle.SWIPE_SIDE -> SlideToAnswer(onAnswer = { CallManager.answer(call.id) }, onDecline = { CallManager.decline(call.id) })
+            dev.shiraken.aura.data.AnswerStyle.BUTTONS -> AnswerButtons(call)
+        }
+        // Decline with a text, look the number up, or decline and report it as spam.
+        if (call.number.isNotBlank()) {
+            val spamList by dev.shiraken.aura.data.SpamList.numbers.collectAsStateWithLifecycle()
+            val reported = remember(spamList, call.number) { dev.shiraken.aura.data.SpamList.isSpam(call.number) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReplyChip(AuraIcons.Message, if (call.isContact) "Reply with message" else "Reply") { replying = true }
+                if (!call.isContact) {
+                    ReplyChip(AuraIcons.Search, "Look up") { lookUpNumber(context, call.number) }
+                    if (!reported) ReplyChip(AuraIcons.Block, "Spam", danger = true) {
+                        dev.shiraken.aura.data.SpamList.report(call.number, true)
+                        CallManager.decline(call.id)
+                        android.widget.Toast.makeText(context, "Reported as spam and declined", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
     }
+    if (replying) QuickReplySheet(call, s.quickReplies) { replying = false }
+}
+
+@Composable
+private fun ReplyChip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, danger: Boolean = false, onClick: () -> Unit) {
+    val c = Aura.colors
+    val tint = if (danger) c.danger else c.text
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .background(if (danger) c.danger.copy(alpha = 0.16f) else c.surfaceHigh)
+            .pressable(pressedScale = 0.94f, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, tint = tint, size = 18.dp)
+        Spacer(Modifier.width(7.dp))
+        Txt(label, style = Aura.type.label, color = tint)
+    }
+}
+
+/**
+ * Searches the web for a number (in the browser, only when tapped). From the lock screen the
+ * phone asks to unlock first.
+ */
+fun lookUpNumber(context: android.content.Context, number: String) {
+    val q = PhoneFormat.format(context, number).ifBlank { number }
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.google.com/search?q=" + android.net.Uri.encode("\"$q\"")))
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun open() = runCatching { context.startActivity(intent) }.onFailure {
+        android.widget.Toast.makeText(context, "No browser found", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    val activity = context as? android.app.Activity
+    val km = context.getSystemService(android.app.KeyguardManager::class.java)
+    if (activity != null && km?.isKeyguardLocked == true) {
+        km.requestDismissKeyguard(activity, object : android.app.KeyguardManager.KeyguardDismissCallback() {
+            override fun onDismissSucceeded() { open() }
+        })
+    } else open()
+}
+
+/**
+ * Pick a reply to decline with: sent as SMS by the phone, or on WhatsApp (which needs the phone
+ * unlocked). "Write your own" opens a text field.
+ */
+@Composable
+private fun QuickReplySheet(call: CallUi, replies: List<String>, onDismiss: () -> Unit) {
+    val c = Aura.colors
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val hasWhatsApp = remember {
+        dev.shiraken.aura.data.SocialActions.isInstalled(context, "com.whatsapp") ||
+            dev.shiraken.aura.data.SocialActions.isInstalled(context, "com.whatsapp.w4b")
+    }
+    var viaWhatsApp by remember { mutableStateOf(false) }
+    var writing by remember { mutableStateOf(false) }
+    var custom by remember { mutableStateOf("") }
+    fun send(text: String) {
+        if (text.isBlank()) return
+        if (viaWhatsApp) {
+            CallManager.decline(call.id)
+            dev.shiraken.aura.data.SocialActions.openWhatsApp(context, call.number, text)
+        } else {
+            CallManager.declineWithMessage(call.id, text)
+        }
+        onDismiss()
+    }
+    AuraSheet(onDismiss = onDismiss, title = "Decline with a message") { _ ->
+        if (hasWhatsApp) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                dev.shiraken.aura.core.design.Chip("SMS", !viaWhatsApp, { viaWhatsApp = false })
+                dev.shiraken.aura.core.design.Chip("WhatsApp", viaWhatsApp, { viaWhatsApp = true })
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+        if (writing) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                AuraTextField(custom, { custom = it }, "Your message", leading = AuraIcons.Message)
+                Spacer(Modifier.height(12.dp))
+                dev.shiraken.aura.core.design.AuraButton(
+                    "Decline and send", icon = AuraIcons.ArrowOut, modifier = Modifier.fillMaxWidth(),
+                    enabled = custom.isNotBlank(), onClick = { send(custom.trim()) },
+                )
+            }
+        } else {
+            replies.forEach { r ->
+                SettingRow(r, icon = AuraIcons.Message, onClick = { send(r) })
+            }
+            SettingRow("Write your own…", icon = AuraIcons.Edit, onClick = { writing = true })
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun AnswerButtons(call: CallUi) {
+    val c = Aura.colors
+    val motion = Aura.motion
     val bob = if (motion.enabled) {
         rememberInfiniteTransition(label = "bob").animateFloat(0f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "b")
     } else null
@@ -773,7 +931,7 @@ private fun AddCallPanel(onClose: () -> Unit) {
                         keyboardActions = KeyboardActions(onGo = { place(query) }),
                         trailing = if (query.isNotEmpty()) ({ IconButton(AuraIcons.Close, onClick = { query = "" }, size = 32.dp, iconSize = 16.dp, tint = c.textMuted) }) else null,
                     )
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 8.dp)) {
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth().bounceScroll(), contentPadding = PaddingValues(vertical = 8.dp), flingBehavior = glideFling()) {
                         val typed = query.filter { it.isDigit() || it == '+' }
                         if (typed.length >= 3 && typed.length >= query.trim().length - 1) {
                             item(key = "raw") {

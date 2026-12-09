@@ -73,6 +73,7 @@ import dev.shiraken.aura.core.design.AuraTextField
 import dev.shiraken.aura.core.design.Avatar
 import dev.shiraken.aura.core.design.Card
 import dev.shiraken.aura.core.design.Divider
+import dev.shiraken.aura.core.design.Chip
 import dev.shiraken.aura.core.design.EmptyState
 import dev.shiraken.aura.core.design.Icon
 import dev.shiraken.aura.core.design.IconButton
@@ -188,12 +189,38 @@ fun SettingsScreen(vm: AppViewModel, settings: Settings, nav: NavController) {
                         onSelect = { st -> update { it.copy(answerStyle = st) } })
                 }
                 RowDivider()
+                val spamCount by dev.shiraken.aura.data.SpamList.numbers.collectAsStateWithLifecycle()
+                ChoiceRow(
+                    "Spam calls",
+                    if (spamCount.isEmpty()) "Report spam from Recents or the call screen" else "${spamCount.size} numbers reported",
+                    AuraIcons.Shield,
+                    footnote = when (settings.spamAction) {
+                        dev.shiraken.aura.data.SpamAction.WARN -> "Reported spam rings with a red warning."
+                        dev.shiraken.aura.data.SpamAction.SILENCE -> "Reported spam shows on screen but doesn't ring."
+                        dev.shiraken.aura.data.SpamAction.DECLINE -> "Reported spam is hung up on automatically. It still appears in Recents."
+                    },
+                ) {
+                    Segmented(dev.shiraken.aura.data.SpamAction.entries.toList(), settings.spamAction, label = { it.label },
+                        onSelect = { a -> update { it.copy(spamAction = a) } })
+                }
+                RowDivider()
+                NavRow("Quick replies", "${settings.quickReplies.size} messages for declining a call", AuraIcons.Message) { nav.navigate(Routes.QUICK_REPLIES) }
+                RowDivider()
+                SettingRow("Flip to silence", subtitle = "Turn a ringing phone face down to stop the ringing", icon = AuraIcons.Rotate,
+                    trailing = { AuraSwitch(settings.flipToSilence, { v -> update { it.copy(flipToSilence = v) } }) })
+                RowDivider()
+                SettingRow("Raise to answer", subtitle = "Lift a ringing phone to your ear to answer", icon = AuraIcons.PhoneFilled,
+                    trailing = { AuraSwitch(settings.raiseToAnswer, { v -> update { it.copy(raiseToAnswer = v) } }) })
+                RowDivider()
                 IslandRow(settings.island, settings.islandStyle, { v -> update { it.copy(island = v) } }, { st -> update { it.copy(islandStyle = st) } })
                 RowDivider()
                 SettingRow("Record calls automatically", subtitle = "No tone or message is played to the caller", icon = AuraIcons.Mic,
                     trailing = { AuraSwitch(settings.autoRecord, { v -> update { it.copy(autoRecord = v) } }) })
                 RowDivider()
                 NavRow("Call recordings", "Saved only on this phone", AuraIcons.Record, c.danger) { nav.navigate(Routes.RECORDINGS) }
+                RowDivider()
+                val openPrivate = dev.shiraken.aura.ui.contacts.rememberPrivateUnlock { nav.navigate(Routes.PRIVATE) }
+                NavRow("Private contacts", "Hidden from lists and recents. Or dial ${settings.privateCode}", AuraIcons.Lock, onClick = openPrivate)
                 RowDivider()
                 NavRow("Call notifications", "Ringing and ongoing call alerts", AuraIcons.Info) {
                     runCatching {
@@ -231,6 +258,13 @@ fun SettingsScreen(vm: AppViewModel, settings: Settings, nav: NavController) {
                 RowDivider()
                 NavRow("Merge duplicates", "Find contacts saved twice", AuraIcons.Merge) { nav.navigate(Routes.DUPLICATES) }
                 RowDivider()
+                SettingRow("Birthday reminders", subtitle = "A notification at 9 AM on a contact's birthday", icon = AuraIcons.Bell,
+                    trailing = { AuraSwitch(settings.birthdayReminders, { v -> update { it.copy(birthdayReminders = v) } }) })
+                RowDivider()
+                val reminders by dev.shiraken.aura.data.CallReminders.list.collectAsStateWithLifecycle()
+                NavRow("Call reminders", if (reminders.isEmpty()) "None scheduled" else "${reminders.size} upcoming", AuraIcons.Bell) { nav.navigate(Routes.REMINDERS) }
+
+                RowDivider()
                 SettingRow("Group similar calls", subtitle = "Collapse repeated calls from one number", icon = AuraIcons.Clock,
                     trailing = { AuraSwitch(settings.groupCalls, { v -> update { it.copy(groupCalls = v) } }) })
             }
@@ -253,6 +287,7 @@ fun SettingsScreen(vm: AppViewModel, settings: Settings, nav: NavController) {
                 RowDivider()
                 SettingRow("Accent colour", subtitle = settings.accent.label, icon = AuraIcons.Droplet)
                 LazyRow(
+                    modifier = Modifier.fillMaxWidth().bounceScroll(horizontal = true),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -547,7 +582,7 @@ fun SpeedDialScreen(vm: AppViewModel, settings: Settings, onBack: () -> Unit) {
             SettingRow("Enter a number", icon = AuraIcons.Keypad, onClick = { typing = true; input = settings.speedDial[key].orEmpty() },
                 trailing = { Icon(AuraIcons.ChevronRight, tint = c.textFaint, size = 20.dp) })
             Divider()
-            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.heightIn(max = 460.dp).bounceScroll().verticalScroll(rememberScrollState(), flingBehavior = glideFling())) {
                 if (options.isEmpty()) {
                     Txt(if (contacts.isEmpty()) "No contacts with phone numbers" else "No matches", style = Aura.type.caption, color = c.textMuted,
                         modifier = Modifier.padding(20.dp))
@@ -614,9 +649,19 @@ private fun CallMeCard(vm: AppViewModel, settings: Settings, update: ((Settings)
             delay(200)
         }
     }
+    var scenario by rememberSaveable { mutableStateOf(TestCaller.CONTACT) }
     val schedule = {
-        val number = caller?.primaryNumber ?: contacts.filter { it.primaryNumber != null }.randomOrNull()?.primaryNumber ?: "+1 202-555-0188"
-        dev.shiraken.aura.telecom.FakeCall.startIncoming(context, number, settings.callMeDelay * 1000L)
+        val number = when (scenario) {
+            TestCaller.CONTACT -> caller?.primaryNumber ?: contacts.filter { it.primaryNumber != null }.randomOrNull()?.primaryNumber ?: "+1 202-555-0188"
+            else -> scenario.number
+        }
+        when (scenario) {
+            TestCaller.SPAM -> dev.shiraken.aura.data.SpamList.report(number, true)
+            // Two earlier missed calls today, so this one is the third.
+            TestCaller.REPEATED -> repeat(2) { dev.shiraken.aura.data.DemoData.addCall(number, dev.shiraken.aura.data.CallType.MISSED, 0) }
+            else -> Unit
+        }
+        dev.shiraken.aura.telecom.FakeCall.startIncoming(context, number, settings.callMeDelay * 1000L, spoofed = scenario == TestCaller.FAKED)
     }
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { schedule() }
 
@@ -634,13 +679,34 @@ private fun CallMeCard(vm: AppViewModel, settings: Settings, update: ((Settings)
             Segmented(delays, settings.callMeDelay.takeIf { it in delays } ?: 5, label = { if (it < 60) "${it}s" else "1m" }, onSelect = { d -> update { it.copy(callMeDelay = d) } })
         }
         Divider(inset = 68.dp)
-        SettingRow(
-            "Caller",
-            subtitle = caller?.name ?: "Random demo contact",
-            icon = AuraIcons.User,
-            onClick = { picking = true },
-            trailing = { Icon(AuraIcons.ChevronRight, tint = c.textFaint, size = 20.dp) },
-        )
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(AuraIcons.Shield, tint = c.accent, size = 20.dp)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Txt("Ring as", style = Aura.type.subtitle)
+                    Txt(scenario.hint, style = Aura.type.caption, color = c.textMuted)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TestCaller.entries.forEach { t -> Chip(t.label, scenario == t, { scenario = t }) }
+            }
+        }
+        if (scenario == TestCaller.CONTACT) {
+            Divider(inset = 68.dp)
+            SettingRow(
+                "Caller",
+                subtitle = caller?.name ?: "Random demo contact",
+                icon = AuraIcons.User,
+                onClick = { picking = true },
+                trailing = { Icon(AuraIcons.ChevronRight, tint = c.textFaint, size = 20.dp) },
+            )
+        }
         Box(Modifier.fillMaxWidth().padding(16.dp)) {
             val counting = scheduledAt != null
             AuraButton(
@@ -666,7 +732,7 @@ private fun CallMeCard(vm: AppViewModel, settings: Settings, update: ((Settings)
 
     if (picking) {
         AuraSheet(onDismiss = { picking = false }, title = "Who calls you?") { dismiss ->
-            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.heightIn(max = 480.dp).bounceScroll().verticalScroll(rememberScrollState(), flingBehavior = glideFling())) {
                 SettingRow("Random demo contact", icon = AuraIcons.Users, onClick = { callerId = null; dismiss() },
                     trailing = { if (callerId == null) Icon(AuraIcons.Check, tint = c.accent) })
                 contacts.filter { it.primaryNumber != null }.forEach { ct ->
@@ -753,4 +819,16 @@ private fun IslandRow(
             )
         }
     }
+}
+
+/** Demo test callers, one per call-screen warning. Numbers are made up and not in the demo contacts. */
+private enum class TestCaller(val label: String, val number: String, val hint: String) {
+    CONTACT("Contact", "", "A saved contact: no warnings"),
+    SPAM("Spam", "+91 98100 77123", "A number you reported as spam (red warning)"),
+    FAKED("Faked ID", "+91 99880 45621", "The network says the caller ID is faked"),
+    BANK("Bank", "1600 123 456", "A bank calling (green). Shows with an Indian SIM or region"),
+    TELEMARKETING("Telemarketing", "140 456 7890", "A promotional call. Shows with an Indian SIM or region"),
+    INTERNATIONAL("International", "+44 7700 900123", "A call from another country"),
+    HIDDEN("Hidden", "", "The caller hid their number"),
+    REPEATED("Repeated", "+91 97300 11845", "An unknown number calling for the third time today"),
 }

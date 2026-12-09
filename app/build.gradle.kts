@@ -13,7 +13,7 @@ android {
         minSdk = 29
         targetSdk = 35
         // Bump versionName for each GitHub release; versionCode follows it (1.2.3 -> 10203).
-        versionName = "1.0.6"
+        versionName = "1.0.7"
         versionCode = versionName!!.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
         vectorDrawables { useSupportLibrary = true }
     }
@@ -75,4 +75,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.profileinstaller)
     implementation(libs.zxing.core)
+    // Scanning QR codes and business cards. Both use models from Google Play services, so the APK stays small.
+    implementation(libs.gms.code.scanner)
+    implementation(libs.gms.text.recognition)
 }

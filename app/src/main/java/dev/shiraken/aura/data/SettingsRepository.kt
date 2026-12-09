@@ -29,6 +29,28 @@ private val Context.store: DataStore<Preferences> by preferencesDataStore(name =
 
 enum class StartTab(val label: String) { FAVORITES("Favourites"), RECENTS("Recents"), CONTACTS("Contacts") }
 
+const val DEFAULT_PRIVATE_CODE = "*#*#7748#*#*"
+
+/** 4–20 characters of digits, * and #, with at least one digit. */
+fun isValidSecretCode(code: String): Boolean =
+    code.length in 4..20 && code.all { it.isDigit() || it == '*' || it == '#' } && code.any(Char::isDigit)
+
+/**
+ * Codes with * or # open the moment they're typed. A numbers-only code waits for the call button,
+ * otherwise typing a real number that starts with it would open private contacts instead.
+ */
+fun opensWhenTyped(code: String): Boolean = code.any { it == '*' || it == '#' }
+
+val DEFAULT_QUICK_REPLIES = listOf(
+    "Can't talk right now. I'll call you back.",
+    "I'm in a meeting. Text me?",
+    "On my way.",
+    "Call you in 5 minutes.",
+)
+
+/** What happens when a number you reported as spam calls. */
+enum class SpamAction(val label: String) { WARN("Warn"), SILENCE("Silence"), DECLINE("Decline") }
+
 /** How an incoming call is answered on the call screen. */
 enum class AnswerStyle(val label: String) { BUTTONS("Buttons"), SWIPE_UP("Swipe up"), SWIPE_SIDE("Slide") }
 
@@ -53,6 +75,17 @@ data class Settings(
     val islandAsked: Boolean = false,
     val islandStyle: IslandStyle = IslandStyle.AUTO,
     val answerStyle: AnswerStyle = AnswerStyle.BUTTONS,
+    /** Messages offered when declining a call (sent as SMS, or on WhatsApp). */
+    val quickReplies: List<String> = DEFAULT_QUICK_REPLIES,
+    /** Turn a ringing phone face down to silence it. */
+    val flipToSilence: Boolean = true,
+    /** Raise a ringing phone to your ear to answer. Off by default: it can answer by accident. */
+    val raiseToAnswer: Boolean = false,
+    /** A notification on contacts' birthdays, at 9 AM. */
+    val birthdayReminders: Boolean = true,
+    /** Typed on the dial pad, opens private contacts (after the screen lock check). */
+    val privateCode: String = DEFAULT_PRIVATE_CODE,
+    val spamAction: SpamAction = SpamAction.WARN,
     val autoRecord: Boolean = false,
     val callMeDelay: Int = 5,
     val voicemailNumber: String = "",
@@ -80,6 +113,12 @@ class SettingsRepository(private val context: Context) {
         val lastFirst = booleanPreferencesKey("lastFirst")
         val startTab = stringPreferencesKey("startTab")
         val speedDial = stringPreferencesKey("speedDial")
+        val quickReplies = stringPreferencesKey("quickReplies")
+        val flipToSilence = booleanPreferencesKey("flipToSilence")
+        val raiseToAnswer = booleanPreferencesKey("raiseToAnswer")
+        val birthdayReminders = booleanPreferencesKey("birthdayReminders")
+        val privateCode = stringPreferencesKey("privateCode")
+        val spamAction = stringPreferencesKey("spamAction")
         val onboarded = booleanPreferencesKey("onboarded")
         val island = booleanPreferencesKey("island")
         val islandAsked = booleanPreferencesKey("islandAsked")
@@ -124,6 +163,12 @@ class SettingsRepository(private val context: Context) {
             val k = line.substringBefore('=', "").toIntOrNull() ?: return@mapNotNull null
             k to line.substringAfter('=')
         }.toMap(),
+        quickReplies = p[K.quickReplies]?.split('\n')?.filter { it.isNotBlank() } ?: DEFAULT_QUICK_REPLIES,
+        flipToSilence = p[K.flipToSilence] ?: true,
+        raiseToAnswer = p[K.raiseToAnswer] ?: false,
+        birthdayReminders = p[K.birthdayReminders] ?: true,
+        spamAction = p.enum(K.spamAction, SpamAction.WARN),
+        privateCode = p[K.privateCode]?.takeIf(::isValidSecretCode) ?: DEFAULT_PRIVATE_CODE,
         onboarded = p[K.onboarded] ?: false,
         island = p[K.island] ?: true,
         islandAsked = p[K.islandAsked] ?: false,
@@ -189,6 +234,12 @@ class SettingsRepository(private val context: Context) {
             p[K.backupCount] = n.backupCount
             p[K.backupAuto] = n.backupAuto
             p[K.speedDial] = n.speedDial.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}=${it.value}" }
+            p[K.flipToSilence] = n.flipToSilence
+            p[K.raiseToAnswer] = n.raiseToAnswer
+            p[K.birthdayReminders] = n.birthdayReminders
+            p[K.privateCode] = n.privateCode
+            p[K.spamAction] = n.spamAction.name
+            p[K.quickReplies] = n.quickReplies.joinToString("\n") { it.replace('\n', ' ') }
         }
     }
 

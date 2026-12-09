@@ -12,6 +12,8 @@ data class DuplicateGroup(val contacts: List<Contact>, val reason: String) {
  * trailing digits, so "+1 202…" and "202…" match) or have the same name ignoring case and spacing.
  */
 object Duplicates {
+    private val separators = Regex("[^\\p{L}\\p{N}]+")
+
     fun find(contacts: List<Contact>): List<DuplicateGroup> {
         if (contacts.size < 2) return emptyList()
         val parent = IntArray(contacts.size) { it }
@@ -29,7 +31,7 @@ object Duplicates {
                     byNumber[k]?.let { j -> join(j, i); sharedNumber += i; sharedNumber += j } ?: run { byNumber[k] = i }
                 }
             }
-            val name = c.name.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+            val name = c.name.lowercase().replace(separators, " ").trim()
             if (name.isNotEmpty() && name.any { it.isLetter() }) {
                 byName[name]?.let { j -> join(j, i) } ?: run { byName[name] = i }
             }

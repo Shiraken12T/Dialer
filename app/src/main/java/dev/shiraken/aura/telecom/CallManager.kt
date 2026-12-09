@@ -38,6 +38,11 @@ data class CallUi(
     val disconnectReason: String?,
     /** For a conference: the people in it. */
     val members: List<Member> = emptyList(),
+    /** The contact lookup finished, so [isContact] can be trusted (spam warnings wait for it). */
+    val lookedUp: Boolean = true,
+    val isContact: Boolean = false,
+    /** The network reports the caller ID failed verification (STIR/SHAKEN, Android 11+). */
+    val spoofed: Boolean = false,
 ) {
     val title: String get() = name ?: number.ifBlank { "Unknown" }
 }
@@ -161,6 +166,10 @@ object CallManager {
                 val ci = callerInfo[n]
                 Member(n, ci?.name ?: (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) child.details?.contactDisplayName else null), ci?.photoUri)
             } else emptyList(),
+            lookedUp = number.isBlank() || callerInfo.containsKey(number),
+            isContact = info?.name != null || contactName != null,
+            spoofed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                details?.callerNumberVerificationStatus == android.telecom.Connection.VERIFICATION_STATUS_FAILED,
         )
     }
 
@@ -190,7 +199,20 @@ object CallManager {
             ?: list.firstOrNull { it.phase == CallPhase.ACTIVE || it.phase == CallPhase.DIALING || it.phase == CallPhase.CONNECTING }
             ?: list.firstOrNull()
 
+    /** Stops the ringtone and vibration of a ringing call without declining it. */
+    fun silence(id: Int) { if (FakeCall.isFake(id)) FakeCall.silence(id) else service?.silence(id) }
+
     fun answer(id: Int) { if (FakeCall.isFake(id)) return FakeCall.answer(id); find(id)?.answer(VideoProfile.STATE_AUDIO_ONLY) }
+
+    /**
+     * Declines a ringing call and texts the caller [message]. Real calls use Telecom's own
+     * "respond via message" (the phone sends the SMS; no SMS permission needed).
+     */
+    fun declineWithMessage(id: Int, message: String) {
+        if (FakeCall.isFake(id)) return FakeCall.decline(id)
+        val c = find(id) ?: return
+        if (phaseOf(c) == CallPhase.INCOMING) c.reject(true, message) else c.disconnect()
+    }
 
     fun decline(id: Int) {
         if (FakeCall.isFake(id)) return FakeCall.decline(id)

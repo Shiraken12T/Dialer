@@ -29,6 +29,9 @@ class AuraApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         dev.shiraken.aura.data.DemoData.init(this)
+        dev.shiraken.aura.data.ContactMeta.init(this)
+        dev.shiraken.aura.data.CallReminders.init(this)
+        dev.shiraken.aura.data.SpamList.init(this)
         dev.shiraken.aura.telecom.CallSurfaces.start(this)
         dev.shiraken.aura.update.Updater.checkInBackground(this)
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

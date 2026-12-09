@@ -28,6 +28,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import dev.shiraken.aura.ui.common.SelectableAvatar
+import dev.shiraken.aura.ui.common.selectedTint
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,17 +58,25 @@ import dev.shiraken.aura.data.Contact
 import kotlinx.coroutines.launch
 
 @Composable
-fun ContactRow(contact: Contact, onClick: () -> Unit, onCall: (() -> Unit)?, modifier: Modifier = Modifier) {
+fun ContactRow(
+    contact: Contact,
+    onClick: () -> Unit,
+    onCall: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+) {
     val c = Aura.colors
     val context = LocalContext.current
     Row(
         modifier
             .fillMaxWidth()
-            .pressable(pressedScale = 0.985f, onClick = onClick)
+            .selectedTint(selected)
+            .pressable(pressedScale = 0.985f, onLongClick = onLongClick, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(contact.name, contact.photoUri, size = 44.dp)
+        SelectableAvatar(selected, 44.dp) { Avatar(contact.name, contact.photoUri, size = 44.dp) }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -102,6 +113,11 @@ fun ContactsPage(
     onProfile: () -> Unit,
     onDuplicates: () -> Unit = {},
     state: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
+    /** Ids of selected contacts; empty when not selecting. */
+    selection: Set<Long> = emptySet(),
+    onToggleSelect: (Long) -> Unit = {},
+    /** The ids currently listed (after the tag filter), for "Select all". */
+    onVisibleIds: (List<Long>) -> Unit = {},
 ) {
     val c = Aura.colors
     val scope = rememberCoroutineScope()
@@ -110,12 +126,23 @@ fun ContactsPage(
     val duplicates by androidx.compose.runtime.produceState(emptyList<dev.shiraken.aura.data.DuplicateGroup>(), contacts) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { dev.shiraken.aura.data.Duplicates.find(contacts) }
     }
-    val (items, sectionIndex) = remember(contacts, duplicates.isEmpty()) {
-        val out = ArrayList<Item>(contacts.size + 30)
+    // Tag filter: chips for every tag in use; picking one narrows the list to those people.
+    val meta by dev.shiraken.aura.data.ContactMeta.all.collectAsStateWithLifecycle()
+    val tags = remember(meta) { dev.shiraken.aura.data.ContactMeta.allTags() }
+    var tag by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    if (tag != null && tag !in tags) tag = null
+    val shown = remember(contacts, meta, tag) {
+        val t = tag ?: return@remember contacts
+        contacts.filter { meta[dev.shiraken.aura.data.ContactMeta.keyOf(it)]?.tags?.contains(t) == true }
+    }
+    androidx.compose.runtime.LaunchedEffect(shown) { onVisibleIds(shown.map { it.id }) }
+    val (items, sectionIndex) = remember(shown, duplicates.isEmpty(), tags.isEmpty()) {
+        val out = ArrayList<Item>(shown.size + 30)
         val idx = LinkedHashMap<Char, Int>()
         // Grouped (not run-length) so a letter can never appear twice and clash as a list key.
-        contacts.sortedBy { it.sortKey }.groupBy { it.section }.entries.sortedBy { if (it.key == '#') 1 else 0 }.forEach { (letter, people) ->
-            idx[letter] = out.size + 2 + (if (duplicates.isEmpty()) 0 else 1) // fixed rows above the list
+        shown.sortedBy { it.sortKey }.groupBy { it.section }.entries.sortedBy { if (it.key == '#') 1 else 0 }.forEach { (letter, people) ->
+            // Fixed rows above the list: profile, create, then the optional duplicates and tags rows.
+            idx[letter] = out.size + 2 + (if (duplicates.isEmpty()) 0 else 1) + (if (tags.isEmpty()) 0 else 1)
             out += Item.Header(letter)
             people.forEach { out += Item.Row(it) }
         }
@@ -162,6 +189,18 @@ fun ContactsPage(
             if (duplicates.isNotEmpty()) {
                 item(key = "dupes") { DuplicatesBanner(duplicates, onDuplicates) }
             }
+            if (tags.isNotEmpty()) {
+                item(key = "tags") {
+                    androidx.compose.foundation.lazy.LazyRow(
+                        modifier = Modifier.fillMaxWidth().bounceScroll(horizontal = true),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        item { dev.shiraken.aura.core.design.Chip("All", tag == null, { tag = null }) }
+                        items(tags.size) { i -> val t = tags[i]; dev.shiraken.aura.core.design.Chip(t, tag == t, { tag = if (tag == t) null else t }) }
+                    }
+                }
+            }
             if (contacts.isEmpty()) {
                 item(key = "empty") { EmptyState(AuraIcons.Users, "No contacts yet", "Contacts you add, or sync from your accounts, appear here.") }
             }
@@ -179,7 +218,14 @@ fun ContactsPage(
                         )
                     }
                     is Item.Row -> item(key = entry.key, contentType = "contact") {
-                        ContactRow(entry.contact, onClick = { onOpen(entry.contact.id) }, onCall = null)
+                        val id = entry.contact.id
+                        ContactRow(
+                            entry.contact,
+                            onClick = { if (selection.isNotEmpty()) onToggleSelect(id) else onOpen(id) },
+                            onCall = null,
+                            selected = id in selection,
+                            onLongClick = { onToggleSelect(id) },
+                        )
                     }
                 }
             }

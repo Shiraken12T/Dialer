@@ -106,6 +106,11 @@ object AuraIcons {
     val Voicemail = icon("voicemail") { s(circ(5.5f, 12f, 3.5f), circ(18.5f, 12f, 3.5f), "M5.5 15.5h13") }
     val Sim = icon("sim") { s("M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", "M8 11h8v7H8z") }
     val Shield = icon("shield") { s("M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z") }
+    val Lock = icon("lock") { s("M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z", "M7 11V7a5 5 0 0 1 10 0v4") }
+    val Unlock = icon("unlock") { s("M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z", "M7 11V7a5 5 0 0 1 9.9-1") }
+    val Tag = icon("tag") { s("M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z", "M7 7h.01") }
+    val Bell = icon("bell") { s("M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9", "M13.73 21a2 2 0 0 1-3.46 0") }
+    val Scan = icon("scan") { s("M3 7V5a2 2 0 0 1 2-2h2", "M17 3h2a2 2 0 0 1 2 2v2", "M21 17v2a2 2 0 0 1-2 2h-2", "M7 21H5a2 2 0 0 1-2-2v-2", "M7 12h10") }
     val Type = icon("type") { s("M4 7V4h16v3", "M9 20h6", "M12 4v16") }
     val Import = icon("import") { s("M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "M7 10l5 5 5-5", "M12 15V3") }
     val ArrowIn = icon("arrowIn", 2.2f) { s("M17 7 7 17", "M17 17H7V7") }
