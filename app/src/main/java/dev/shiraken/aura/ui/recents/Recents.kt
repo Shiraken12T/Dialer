@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -115,12 +116,19 @@ fun RecentsPage(
     }
     fun contactFor(number: String): Contact? = byNumber[PhoneFormat.normalize(number).takeLast(9)]
 
+    var expanded by remember { mutableStateOf(setOf<String>()) }
+    // Filters apply to the calls inside each group, so a person's missed calls still show under "Missed".
     val filtered = remember(groups, filter) {
-        when (filter) {
-            Filter.ALL -> groups
-            Filter.MISSED -> groups.filter { it.latest.type == CallType.MISSED || it.latest.type == CallType.REJECTED }
-            Filter.INCOMING -> groups.filter { it.latest.type == CallType.INCOMING }
-            Filter.OUTGOING -> groups.filter { it.latest.type == CallType.OUTGOING }
+        val keep: (CallType) -> Boolean = when (filter) {
+            Filter.ALL -> { _ -> true }
+            Filter.MISSED -> { t -> t == CallType.MISSED || t == CallType.REJECTED }
+            Filter.INCOMING -> { t -> t == CallType.INCOMING }
+            Filter.OUTGOING -> { t -> t == CallType.OUTGOING }
+        }
+        if (filter == Filter.ALL) groups
+        else groups.mapNotNull { g ->
+            val calls = g.calls.filter { keep(it.type) }
+            if (calls.isEmpty()) null else g.copy(latest = calls.first(), calls = calls)
         }
     }
     val sections = remember(filtered) { filtered.groupBy { Format.dayKey(it.latest.date) }.entries.toList() }
@@ -173,6 +181,8 @@ fun RecentsPage(
                             },
                             onLongClick = { menuFor = g },
                             onCall = { onCall(g.number) },
+                            expanded = g.key in expanded,
+                            onToggle = { expanded = if (g.key in expanded) expanded - g.key else expanded + g.key },
                         )
                     }
                 }
@@ -213,10 +223,13 @@ private fun CallRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onCall: () -> Unit,
+    expanded: Boolean = false,
+    onToggle: () -> Unit = {},
 ) {
     val c = Aura.colors
     val context = LocalContext.current
     val missed = g.latest.type == CallType.MISSED
+    Column(Modifier.fillMaxWidth().background(c.bg)) {
     val title = displayName ?: g.number.takeIf { it.isNotBlank() }?.let { PhoneFormat.format(context, it) } ?: "Private number"
     Row(
         Modifier
@@ -231,11 +244,11 @@ private fun CallRow(
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Txt(title, style = Aura.type.subtitle, color = if (missed) c.danger else c.text, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-                if (g.count > 1) Txt("  (${g.count})", style = Aura.type.subtitle, color = c.textMuted)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CallTypeIcon(g.latest.type)
-                Spacer(Modifier.width(6.dp))
+                // The latest few calls' directions, newest first, like "↙ ↗ ✕".
+                g.calls.take(3).forEach { CallTypeIcon(it.type); Spacer(Modifier.width(2.dp)) }
+                Spacer(Modifier.width(4.dp))
                 val sub = buildString {
                     if (displayName != null && g.number.isNotBlank()) append(PhoneFormat.format(context, g.number)).append(" · ")
                     append(Format.time(context, g.latest.date))
@@ -243,9 +256,53 @@ private fun CallRow(
                 Txt(sub, style = Aura.type.caption, color = c.textMuted, maxLines = 1)
             }
         }
+        if (g.count > 1) {
+            // Tap the count to see each call in the group.
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(c.surfaceHigh)
+                    .pressable(pressedScale = 0.9f, onClick = onToggle)
+                    .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Txt("${g.count}", style = Aura.type.label, color = c.textMuted)
+                val turn by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, Aura.motion.bouncy(), label = "chev")
+                Icon(AuraIcons.ChevronDown, tint = c.textMuted, size = 16.dp, modifier = Modifier.graphicsLayer { rotationZ = turn })
+            }
+            Spacer(Modifier.width(8.dp))
+        }
         if (g.number.isNotBlank()) {
             IconButton(AuraIcons.Phone, onClick = onCall, tint = c.success, background = c.successSoft, size = 42.dp, iconSize = 19.dp, description = "Call back")
         }
+    }
+    androidx.compose.animation.AnimatedVisibility(
+        expanded && g.count > 1,
+        enter = androidx.compose.animation.expandVertically(Aura.motion.soft()) + androidx.compose.animation.fadeIn(),
+        exit = androidx.compose.animation.shrinkVertically(Aura.motion.soft()) + androidx.compose.animation.fadeOut(),
+    ) {
+        Column(Modifier.padding(start = 80.dp, end = 20.dp, bottom = 10.dp)) {
+            g.calls.forEach { e ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CallTypeIcon(e.type)
+                    Spacer(Modifier.width(8.dp))
+                    val label = when (e.type) {
+                        CallType.MISSED -> "Missed"
+                        CallType.REJECTED -> "Declined"
+                        CallType.BLOCKED -> "Blocked"
+                        CallType.VOICEMAIL -> "Voicemail"
+                        CallType.INCOMING -> if (e.duration > 0) "Incoming · ${Format.duration(e.duration)}" else "Incoming"
+                        CallType.OUTGOING -> if (e.duration > 0) "Outgoing · ${Format.duration(e.duration)}" else "Not answered"
+                    }
+                    Txt(label, style = Aura.type.caption, color = if (e.type == CallType.MISSED) c.danger else c.text, modifier = Modifier.weight(1f), maxLines = 1)
+                    if (!PhoneFormat.same(e.number, g.number) && e.number.isNotBlank()) {
+                        Txt(PhoneFormat.format(context, e.number) + "  ", style = Aura.type.caption, color = c.textMuted, maxLines = 1)
+                    }
+                    Txt(Format.time(context, e.date), style = Aura.type.caption, color = c.textMuted)
+                }
+            }
+        }
+    }
     }
 }
 

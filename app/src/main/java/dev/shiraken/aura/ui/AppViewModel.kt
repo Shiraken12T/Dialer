@@ -44,8 +44,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val settings: StateFlow<Settings?> = c.settings.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val groupedCalls: StateFlow<List<CallGroup>> = combine(calls, c.settings.settings) { list, s ->
-        CallLogRepository.group(list, s.groupCalls)
+    val groupedCalls: StateFlow<List<CallGroup>> = combine(calls, c.settings.settings, contacts) { list, s, people ->
+        val byNumber = HashMap<String, String>()
+        people.forEach { p -> p.phones.forEach { ph -> byNumber[dev.shiraken.aura.core.util.PhoneFormat.normalize(ph.number).takeLast(9)] = "c${p.id}" } }
+        CallLogRepository.group(list, s.groupCalls) { n -> byNumber[dev.shiraken.aura.core.util.PhoneFormat.normalize(n).takeLast(9)] }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val profile: StateFlow<Profile> = c.settings.profile

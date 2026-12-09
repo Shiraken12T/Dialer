@@ -73,7 +73,7 @@ data class CallEntry(
     val accountId: String?,
 )
 
-/** Consecutive calls with the same number on the same day, collapsed for display. */
+/** All calls with one person on one day, collapsed for display (newest first). */
 @Immutable
 data class CallGroup(
     val key: String,

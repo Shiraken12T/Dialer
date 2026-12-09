@@ -92,26 +92,23 @@ class CallLogRepository(private val context: Context) {
     }
 
     companion object {
-        /** Collapses consecutive same-number calls on the same day. */
-        fun group(entries: List<CallEntry>, enabled: Boolean): List<CallGroup> {
+        /**
+         * Collapses every call with the same person on the same day into one row, placed at their
+         * latest call. [personOf] maps a number to a saved contact, so a contact's different
+         * numbers group together; unknown numbers group by number.
+         */
+        fun group(entries: List<CallEntry>, enabled: Boolean, personOf: (String) -> String? = { null }): List<CallGroup> {
             if (!enabled) return entries.map { CallGroup("c${it.id}", it.number, it.name, it.photoUri, it, listOf(it)) }
-            val out = ArrayList<CallGroup>()
-            var current = ArrayList<CallEntry>()
-            fun flush() {
-                if (current.isEmpty()) return
-                val first = current.first()
-                out += CallGroup("g${first.id}", first.number, current.firstNotNullOfOrNull { it.name }, current.firstNotNullOfOrNull { it.photoUri }, first, current)
-                current = ArrayList()
-            }
+            val byKey = LinkedHashMap<String, ArrayList<CallEntry>>()
             for (e in entries) {
-                val prev = current.lastOrNull()
-                if (prev != null && (!PhoneFormat.same(prev.number, e.number) || Format.dayKey(prev.date) != Format.dayKey(e.date) ||
-                        (prev.type == CallType.MISSED) != (e.type == CallType.MISSED))
-                ) flush()
-                current.add(e)
+                val who = personOf(e.number)
+                    ?: PhoneFormat.normalize(e.number).takeLast(9).ifBlank { "private${e.id}" }
+                byKey.getOrPut("${Format.dayKey(e.date)}|$who") { ArrayList() }.add(e)
             }
-            flush()
-            return out
+            return byKey.values.map { list ->
+                val first = list.first()
+                CallGroup("g${first.id}", first.number, list.firstNotNullOfOrNull { it.name }, list.firstNotNullOfOrNull { it.photoUri }, first, list)
+            }
         }
     }
 }
