@@ -13,7 +13,7 @@ android {
         minSdk = 29
         targetSdk = 35
         // Bump versionName for each GitHub release; versionCode follows it (1.2.3 -> 10203).
-        versionName = "1.0.1"
+        versionName = "1.0.2"
         versionCode = versionName!!.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
         vectorDrawables { useSupportLibrary = true }
     }

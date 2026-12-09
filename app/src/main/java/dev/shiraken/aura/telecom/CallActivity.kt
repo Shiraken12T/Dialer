@@ -218,6 +218,9 @@ class CallActivity : ComponentActivity() {
     }
 
     companion object {
+        /** Set by Telecom's onBringToForeground(showDialpad = true); the call screen opens its keypad. */
+        val keypadRequest = MutableStateFlow(false)
+
         const val EXTRA_ANSWER = "answer_id"
         const val EXTRA_FROM_ISLAND = "from_island"
 
@@ -298,6 +301,10 @@ private fun CallScreen(calls: List<CallUi>, audio: AudioUi, ended: CallUi?, onMi
     val primary = CallManager.primary(calls) ?: ended ?: return
     val others = calls.filter { it.id != primary.id }
     var showKeypad by remember { mutableStateOf(false) }
+    val wantKeypad by CallActivity.keypadRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(wantKeypad) {
+        if (wantKeypad) { showKeypad = true; CallActivity.keypadRequest.value = false }
+    }
     var showRoutes by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     val recording by CallRecorder.state.collectAsStateWithLifecycle()

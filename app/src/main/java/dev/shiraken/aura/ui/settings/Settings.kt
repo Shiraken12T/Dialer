@@ -179,6 +179,28 @@ fun SettingsScreen(vm: AppViewModel, settings: Settings, nav: NavController) {
                     trailing = { AuraSwitch(settings.autoRecord, { v -> update { it.copy(autoRecord = v) } }) })
                 RowDivider()
                 NavRow("Call recordings", "Saved only on this phone", AuraIcons.Record, c.danger) { nav.navigate(Routes.RECORDINGS) }
+                RowDivider()
+                NavRow("Call notifications", "Ringing and ongoing call alerts", AuraIcons.Info) {
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName),
+                        )
+                    }
+                }
+                if (android.os.Build.VERSION.SDK_INT >= 34) {
+                    RowDivider()
+                    NavRow("Full-screen incoming calls", "Show the call screen over the lock screen", AuraIcons.Monitor) {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                                    android.net.Uri.parse("package:${context.packageName}"),
+                                ),
+                            )
+                        }
+                    }
+                }
             }
 
             SettingsGroup("Sound & vibration") {

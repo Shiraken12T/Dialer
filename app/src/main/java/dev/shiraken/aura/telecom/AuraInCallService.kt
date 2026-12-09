@@ -71,6 +71,13 @@ class AuraInCallService : InCallService() {
         if (!ringing || !IslandController.handlesIncoming(this)) CallActivity.launch(this)
     }
 
+    /** Telecom asks us to show the call UI again (e.g. the user tapped the status-bar call chip). */
+    override fun onBringToForeground(showDialpad: Boolean) {
+        super.onBringToForeground(showDialpad)
+        if (showDialpad) CallActivity.keypadRequest.value = true
+        CallActivity.launch(this)
+    }
+
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
         CallManager.remove(call)
