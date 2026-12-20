@@ -310,6 +310,19 @@ private fun CallScreen(calls: List<CallUi>, audio: AudioUi, ended: CallUi?, onMi
     }
     var showRoutes by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
+    var showBlock by remember { mutableStateOf(false) }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) CallManager.requestVideo(primary.id, true)
+        else android.widget.Toast.makeText(context, "Camera access is needed for video", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    val onVideo: () -> Unit = {
+        when {
+            primary.isVideo -> CallManager.requestVideo(primary.id, false)
+            !primary.canVideo -> android.widget.Toast.makeText(context, "Video isn't available on this call. Both phones need VoLTE video calling.", android.widget.Toast.LENGTH_LONG).show()
+            hasCamera(context) -> CallManager.requestVideo(primary.id, true)
+            else -> cameraPermission.launch(android.Manifest.permission.CAMERA)
+        }
+    }
     val recording by CallRecorder.state.collectAsStateWithLifecycle()
     val backdrop = rememberGlassBackdrop()
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -327,7 +340,22 @@ private fun CallScreen(calls: List<CallUi>, audio: AudioUi, ended: CallUi?, onMi
             .fillMaxSize()
             .background(c.bg),
     ) {
-        AmbientGlow(primary.phase, Modifier.glassSource(backdrop))
+        // Full-screen call photo (set per contact in the editor), fading into the background toward the buttons.
+        val photos by dev.shiraken.aura.data.CallPhotos.all.collectAsStateWithLifecycle()
+        val look = remember(primary.number, primary.isConference, photos) {
+            if (primary.isConference) null else dev.shiraken.aura.data.CallPhotos.lookFor(context, primary.number)
+        }
+        val photoFile = remember(look) { dev.shiraken.aura.data.CallPhotos.fileOf(context, look) }
+        val photo = dev.shiraken.aura.ui.common.rememberImage(photoFile)
+        val hasPhoto = photo != null
+        val nameFont = look?.font ?: dev.shiraken.aura.data.NameFont.DEFAULT
+        Box(Modifier.fillMaxSize().glassSource(backdrop)) {
+            AmbientGlow(primary.phase)
+            androidx.compose.animation.AnimatedVisibility(hasPhoto, enter = fadeIn(motion.soft()), exit = fadeOut(motion.quick())) {
+                photo?.let { img -> dev.shiraken.aura.ui.common.PlacedPhoto(img, look ?: dev.shiraken.aura.data.CallLook()) }
+            }
+        }
+        if (primary.isVideo && primary.phase == CallPhase.ACTIVE) VideoLayer(primary)
         Column(
             Modifier
                 .fillMaxSize()
@@ -357,10 +385,17 @@ private fun CallScreen(calls: List<CallUi>, audio: AudioUi, ended: CallUi?, onMi
                 }
             }
             Spacer(Modifier.height(if (showKeypad) 4.dp else 16.dp))
-            CallerHeader(primary, compact = showKeypad || others.isNotEmpty(), tiny = showKeypad)
-            // Always keep air between the caller and the controls, even on short screens.
-            Spacer(Modifier.height(24.dp))
-            Spacer(Modifier.weight(1f))
+            if (hasPhoto) {
+                // The photo is the picture: the name sits low, on the faded part, just above the buttons.
+                Spacer(Modifier.weight(1f))
+                CallerHeader(primary, compact = true, tiny = showKeypad, showAvatar = false, font = nameFont)
+                Spacer(Modifier.height(20.dp))
+            } else {
+                CallerHeader(primary, compact = showKeypad || others.isNotEmpty(), tiny = showKeypad, font = nameFont)
+                // Always keep air between the caller and the controls, even on short screens.
+                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.weight(1f))
+            }
             AnimatedContent(
                 targetState = when {
                     primary.phase == CallPhase.ENDED -> 0
@@ -384,10 +419,16 @@ private fun CallScreen(calls: List<CallUi>, audio: AudioUi, ended: CallUi?, onMi
                         onKeypad = { showKeypad = true },
                         onAddCall = { adding = true },
                         onRecord = onRecord,
+                        // One button for all audio: with only earpiece and speaker it toggles; with
+                        // Bluetooth or a headset connected it opens the list.
                         onRoute = {
-                            if (audio.hasBluetooth) showRoutes = true
+                            val wired = audio.supported and CallAudioState.ROUTE_WIRED_HEADSET != 0
+                            if (audio.hasBluetooth || wired) showRoutes = true
                             else CallManager.setRoute(if (audio.speaker) CallAudioState.ROUTE_WIRED_OR_EARPIECE else CallAudioState.ROUTE_SPEAKER)
                         },
+                        onBlock = { showBlock = true },
+                        onWhatsApp = { switchToWhatsApp(context, primary) },
+                        onVideo = onVideo,
                     )
                 }
             }
@@ -397,10 +438,13 @@ private fun CallScreen(calls: List<CallUi>, audio: AudioUi, ended: CallUi?, onMi
 
     if (adding) AddCallPanel(onClose = { adding = false })
 
+    if (showBlock) BlockSheet(primary, onDismiss = { showBlock = false })
+
     if (showRoutes) {
         AuraSheet(onDismiss = { showRoutes = false }, title = "Audio output") { dismiss ->
             val options = buildList {
-                add(Triple("Phone", AuraIcons.Earpiece, CallAudioState.ROUTE_WIRED_OR_EARPIECE))
+                val wired = audio.supported and CallAudioState.ROUTE_WIRED_HEADSET != 0
+                add(Triple(if (wired) "Headset" else "Phone", if (wired) AuraIcons.Headphones else AuraIcons.Earpiece, CallAudioState.ROUTE_WIRED_OR_EARPIECE))
                 add(Triple("Speaker", AuraIcons.Speaker, CallAudioState.ROUTE_SPEAKER))
                 if (audio.hasBluetooth) add(Triple(audio.bluetoothName ?: "Bluetooth", AuraIcons.Bluetooth, CallAudioState.ROUTE_BLUETOOTH))
             }
@@ -441,7 +485,7 @@ private fun AmbientGlow(phase: CallPhase, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun CallerHeader(call: CallUi, compact: Boolean, tiny: Boolean = false) {
+private fun CallerHeader(call: CallUi, compact: Boolean, tiny: Boolean = false, showAvatar: Boolean = true, font: dev.shiraken.aura.data.NameFont = dev.shiraken.aura.data.NameFont.DEFAULT) {
     val c = Aura.colors
     val motion = Aura.motion
     val context = LocalContext.current
@@ -455,7 +499,7 @@ private fun CallerHeader(call: CallUi, compact: Boolean, tiny: Boolean = false) 
         else -> 120.dp
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(avatarSize + if (ringing) 64.dp else 16.dp)) {
+        if (showAvatar) Box(contentAlignment = Alignment.Center, modifier = Modifier.size(avatarSize + if (ringing) 64.dp else 16.dp)) {
             if (ringing) {
                 listOf(0f, 0.5f).forEach { offset ->
                     Box(
@@ -476,7 +520,7 @@ private fun CallerHeader(call: CallUi, compact: Boolean, tiny: Boolean = false) 
             }
         }
         Spacer(Modifier.height(8.dp))
-        Txt(call.title, style = if (compact) Aura.type.title else Aura.type.headline, align = TextAlign.Center, maxLines = 2)
+        dev.shiraken.aura.ui.common.NameText(call.title, if (call.name != null) font else dev.shiraken.aura.data.NameFont.DEFAULT, if (compact) Aura.type.title else Aura.type.headline)
         if (call.name != null && call.number.isNotBlank() && !call.isConference && !tiny) {
             Spacer(Modifier.height(4.dp))
             Txt(PhoneFormat.format(context, call.number), style = Aura.type.body, color = c.textMuted)
@@ -799,37 +843,74 @@ private fun ActiveControls(
     onAddCall: () -> Unit,
     onRecord: () -> Unit,
     onRoute: () -> Unit,
+    onBlock: () -> Unit,
+    onWhatsApp: () -> Unit,
+    onVideo: () -> Unit,
 ) {
     val c = Aura.colors
     val routeIcon = when (audio.route) {
         CallAudioState.ROUTE_BLUETOOTH -> AuraIcons.Bluetooth
+        CallAudioState.ROUTE_WIRED_HEADSET -> AuraIcons.Headphones
         else -> AuraIcons.Speaker
     }
     val routeLabel = when (audio.route) {
-        CallAudioState.ROUTE_BLUETOOTH -> "Bluetooth"
+        CallAudioState.ROUTE_BLUETOOTH -> audio.bluetoothName?.takeIf { it.length <= 12 } ?: "Bluetooth"
+        CallAudioState.ROUTE_WIRED_HEADSET -> "Headset"
         else -> "Speaker"
     }
     val connected = call.phase == CallPhase.ACTIVE || call.phase == CallPhase.HOLDING
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            ActionBubble(if (audio.muted) AuraIcons.MicOff else AuraIcons.Mic, "Mute", { CallManager.setMuted(!audio.muted) }, active = audio.muted, size = 68.dp, backdrop = backdrop)
-            ActionBubble(AuraIcons.Keypad, "Keypad", onKeypad, size = 68.dp, backdrop = backdrop)
-            ActionBubble(routeIcon, routeLabel, onRoute, active = audio.route == CallAudioState.ROUTE_SPEAKER || audio.route == CallAudioState.ROUTE_BLUETOOTH, size = 68.dp, backdrop = backdrop)
-        }
-        Spacer(Modifier.height(22.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+    val context = LocalContext.current
+    val settings by remember { context.container.settings.settings }.collectAsStateWithLifecycle(initialValue = null)
+    val layout = settings?.callButtons ?: dev.shiraken.aura.data.CallButtonLayout.DEFAULT
+    val held = call.phase == CallPhase.HOLDING
+    val bubble = if (layout.cols > 3) 60.dp else 68.dp
+    @Composable
+    fun Button(b: dev.shiraken.aura.data.CallButton) = when (b) {
+        dev.shiraken.aura.data.CallButton.MUTE ->
+            ActionBubble(if (audio.muted) AuraIcons.MicOff else AuraIcons.Mic, if (audio.muted) "Unmute" else "Mute", { CallManager.setMuted(!audio.muted) }, active = audio.muted, size = bubble, backdrop = backdrop)
+        dev.shiraken.aura.data.CallButton.KEYPAD ->
+            ActionBubble(AuraIcons.Keypad, "Keypad", onKeypad, size = bubble, backdrop = backdrop)
+        dev.shiraken.aura.data.CallButton.SPEAKER ->
+            ActionBubble(routeIcon, routeLabel, onRoute, active = audio.route == CallAudioState.ROUTE_SPEAKER || audio.route == CallAudioState.ROUTE_BLUETOOTH || audio.route == CallAudioState.ROUTE_WIRED_HEADSET, size = bubble, backdrop = backdrop)
+        dev.shiraken.aura.data.CallButton.HOLD ->
             ActionBubble(
-                if (call.phase == CallPhase.HOLDING) AuraIcons.Play else AuraIcons.Pause,
-                if (call.phase == CallPhase.HOLDING) "Resume" else "Hold",
+                if (held) AuraIcons.Play else AuraIcons.Pause,
+                if (held) "Resume" else "Hold",
                 { CallManager.toggleHold(call.id) },
-                active = call.phase == CallPhase.HOLDING,
-                enabled = call.canHold || call.phase == CallPhase.HOLDING,
-                size = 68.dp,
+                active = held,
+                enabled = call.canHold || held,
+                size = bubble,
                 activeColor = c.warning,
                 backdrop = backdrop,
             )
-            ActionBubble(AuraIcons.UserPlus, "Add call", onAddCall, enabled = connected, size = 68.dp, backdrop = backdrop)
-            ActionBubble(AuraIcons.Record, if (recording) "Stop" else "Record", onRecord, active = recording, enabled = connected, size = 68.dp, activeColor = c.danger, backdrop = backdrop)
+        dev.shiraken.aura.data.CallButton.ADD_CALL ->
+            ActionBubble(AuraIcons.UserPlus, "Add call", onAddCall, enabled = connected, size = bubble, backdrop = backdrop)
+        dev.shiraken.aura.data.CallButton.RECORD ->
+            ActionBubble(AuraIcons.Record, if (recording) "Stop" else "Record", onRecord, active = recording, enabled = connected, size = bubble, activeColor = c.danger, backdrop = backdrop)
+        dev.shiraken.aura.data.CallButton.BLOCK ->
+            ActionBubble(AuraIcons.Block, "Block", onBlock, enabled = call.number.isNotBlank() && !call.isConference, size = bubble, backdrop = backdrop)
+        dev.shiraken.aura.data.CallButton.WHATSAPP ->
+            ActionBubble(AuraIcons.ChatCall, "WhatsApp", onWhatsApp, enabled = call.number.isNotBlank() && !call.isConference, size = bubble, activeColor = Color(0xFF25D366), backdrop = backdrop)
+        dev.shiraken.aura.data.CallButton.VIDEO ->
+            ActionBubble(
+                if (call.isVideo) AuraIcons.VideoOff else AuraIcons.Video,
+                if (call.isVideo) "Stop video" else "Video",
+                onVideo,
+                active = call.isVideo,
+                enabled = connected,
+                size = bubble,
+                backdrop = backdrop,
+            )
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        // Laid out from Settings > Call screen buttons: every spot keeps its column, so empty spots stay empty.
+        layout.usedRows().forEachIndexed { i, r ->
+            if (i > 0) Spacer(Modifier.height(22.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                for (col in 0 until layout.cols) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { layout.at(r, col)?.let { Button(it) } }
+                }
+            }
         }
         Spacer(Modifier.height(36.dp))
         EndButton { CallManager.hangup(call.id) }

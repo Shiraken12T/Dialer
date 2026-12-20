@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -65,6 +66,8 @@ import dev.shiraken.aura.core.design.AuraSheet
 import dev.shiraken.aura.core.design.AuraTextField
 import dev.shiraken.aura.core.design.Avatar
 import dev.shiraken.aura.core.design.Icon
+import dev.shiraken.aura.data.CallPhotos
+import dev.shiraken.aura.data.CallLook
 import dev.shiraken.aura.core.design.IconButton
 import dev.shiraken.aura.core.design.SectionLabel
 import dev.shiraken.aura.core.design.SettingRow
@@ -94,10 +97,38 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (loaded) return
         loaded = true
         viewModelScope.launch {
-            _draft.value = if (id != null) repo.draftFor(id) ?: ContactDraft() else ContactDraft(
+            val d = if (id != null) repo.draftFor(id) ?: ContactDraft() else ContactDraft(
                 phones = listOf(LabeledValue(number.orEmpty(), Phone.TYPE_MOBILE, "")),
             )
+            originalNumbers = d.phones.map { it.value }.filter { it.isNotBlank() }
+            CallPhotos.lookForAny(getApplication(), originalNumbers)?.let { l ->
+                hadLook = true
+                look = l
+                savedPhoto = CallPhotos.fileOf(getApplication(), l)
+            }
+            _draft.value = d
         }
+    }
+
+    // Call screen look (full-screen photo, its zoom and position, name font): kept by number,
+    // applied when the contact is saved.
+    private var originalNumbers: List<String> = emptyList()
+    private var hadLook = false
+    private var savedPhoto: java.io.File? = null
+    var look by mutableStateOf(CallLook())
+        private set
+    var newPhoto by mutableStateOf<Uri?>(null)
+        private set
+    /** The full-screen photo to show: a just-picked image or the saved one. */
+    val lookPhoto: Any? get() = if (look.file == null) null else newPhoto ?: savedPhoto
+
+    fun updateLook(l: CallLook) { look = l }
+    fun pickPhoto(uri: Uri, keep: CallLook = look) { newPhoto = uri; look = keep.copy(file = keep.file ?: "new", zoom = 1f, x = 0f, y = 0f) }
+    fun removePhoto(keep: CallLook = look) { newPhoto = null; look = keep.copy(file = null, zoom = 1f, x = 0f, y = 0f) }
+
+    private suspend fun applyLook(numbers: List<String>) {
+        if (!hadLook && look.isEmpty) return
+        CallPhotos.save(getApplication(), originalNumbers, numbers, look, newPhoto)
     }
 
     fun edit(transform: (ContactDraft) -> ContactDraft) = _draft.update { it?.let(transform) }
@@ -113,6 +144,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         saving = true
         viewModelScope.launch {
             val id = repo.save(d)
+            if (id != null) applyLook(d.phones.map { it.value }.filter { it.isNotBlank() })
             saving = false
             onDone(id)
         }
@@ -139,6 +171,16 @@ fun EditorScreen(contactId: Long?, prefillNumber: String?, onDone: (Long?) -> Un
 
     var cropUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> cropUri = uri }
+    var lookEditor by remember { mutableStateOf(false) }
+    var keepLook by remember { mutableStateOf<CallLook?>(null) }
+    val callPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) { vm.pickPhoto(uri, keepLook ?: vm.look); lookEditor = true }
+        keepLook = null
+    }
+    fun chooseCallPhoto(keep: CallLook? = null) {
+        keepLook = keep
+        callPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
 
     Column(
         Modifier
@@ -375,7 +417,32 @@ fun EditorScreen(contactId: Long?, prefillNumber: String?, onDone: (Long?) -> Un
                     dismiss()
                 })
             }
+            dev.shiraken.aura.core.design.Divider(inset = 20.dp)
+            SettingRow(
+                "Full-screen call photo",
+                subtitle = if (vm.lookPhoto == null) "Fills the call screen when they call" else "Zoom, move or change it",
+                icon = AuraIcons.Image,
+                onClick = { if (vm.lookPhoto == null) chooseCallPhoto() else lookEditor = true; dismiss() },
+            )
+            SettingRow(
+                "Name style",
+                subtitle = "Font for their name on the call screen: " + vm.look.font.label,
+                icon = AuraIcons.Edit,
+                onClick = { lookEditor = true; dismiss() },
+            )
         }
+    }
+
+    if (lookEditor) {
+        dev.shiraken.aura.ui.common.CallLookEditor(
+            name = draft?.displayName.orEmpty(),
+            photo = vm.lookPhoto,
+            initial = vm.look,
+            onChoosePhoto = { l -> chooseCallPhoto(l) },
+            onRemovePhoto = { l -> vm.removePhoto(l) },
+            onCancel = { lookEditor = false },
+            onDone = { l -> vm.updateLook(l); lookEditor = false },
+        )
     }
 }
 

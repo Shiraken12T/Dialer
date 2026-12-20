@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.telecom.Call
 import android.telecom.CallAudioState
+import android.telecom.InCallService
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
@@ -43,6 +44,9 @@ data class CallUi(
     val isContact: Boolean = false,
     /** The network reports the caller ID failed verification (STIR/SHAKEN, Android 11+). */
     val spoofed: Boolean = false,
+    /** Both sides can do carrier video (ViLTE); [isVideo] once it's on. */
+    val canVideo: Boolean = false,
+    val isVideo: Boolean = false,
 ) {
     val title: String get() = name ?: number.ifBlank { "Unknown" }
 }
@@ -91,6 +95,7 @@ object CallManager {
         override fun onChildrenChanged(call: Call, children: MutableList<Call>) = publish()
         override fun onConferenceableCallsChanged(call: Call, conferenceableCalls: MutableList<Call>) = publish()
         override fun onParentChanged(call: Call, parent: Call?) = publish()
+        override fun onVideoCallChanged(call: Call, videoCall: InCallService.VideoCall?) = publish()
     }
 
     @Suppress("DEPRECATION")
@@ -170,6 +175,9 @@ object CallManager {
             isContact = info?.name != null || contactName != null,
             spoofed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 details?.callerNumberVerificationStatus == android.telecom.Connection.VERIFICATION_STATUS_FAILED,
+            canVideo = caps and Call.Details.CAPABILITY_SUPPORTS_VT_LOCAL_BIDIRECTIONAL != 0 &&
+                caps and Call.Details.CAPABILITY_SUPPORTS_VT_REMOTE_BIDIRECTIONAL != 0,
+            isVideo = details != null && android.telecom.VideoProfile.isVideo(details.videoState),
         )
     }
 
@@ -222,10 +230,28 @@ object CallManager {
 
     fun hangup(id: Int) { if (FakeCall.isFake(id)) return FakeCall.hangup(id); find(id)?.disconnect() }
 
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
     fun toggleHold(id: Int) {
         if (FakeCall.isFake(id)) return FakeCall.toggleHold(id)
-        val c = find(id) ?: return
-        if (phaseOf(c) == CallPhase.HOLDING) c.unhold() else c.hold()
+        // A conference is held and resumed as a whole.
+        val c = find(id)?.let { it.parent ?: it } ?: return
+        val resume = phaseOf(c) == CallPhase.HOLDING
+        request(c, resume)
+        // Some phones silently drop the first request (often resume): if nothing changed, ask again.
+        main.postDelayed({
+            if (c in live && (phaseOf(c) == CallPhase.HOLDING) == resume) request(c, resume)
+        }, 1200)
+    }
+
+    private fun request(c: Call, resume: Boolean) {
+        if (resume) {
+            // Most phones refuse to resume while another call is live: hold that one first.
+            live.filter { it.parent == null && it != c && phaseOf(it) == CallPhase.ACTIVE }.forEach { it.hold() }
+            c.unhold()
+        } else {
+            c.hold()
+        }
     }
 
     fun dtmf(id: Int, digit: Char) {
@@ -254,6 +280,18 @@ object CallManager {
             ?: live.filter { it.parent == null }.firstOrNull { it != c }?.let { other ->
                 if (phaseOf(c) == CallPhase.HOLDING) c.unhold() else other.unhold()
             }
+    }
+
+    /** The carrier video channel of a call, for the video surfaces. */
+    fun videoCallOf(id: Int): InCallService.VideoCall? = if (FakeCall.isFake(id)) null else find(id)?.videoCall
+
+    /** Asks the network to turn video on or off (the other side may decline). */
+    fun requestVideo(id: Int, on: Boolean): Boolean {
+        val vc = videoCallOf(id) ?: return false
+        vc.sendSessionModifyRequest(
+            android.telecom.VideoProfile(if (on) android.telecom.VideoProfile.STATE_BIDIRECTIONAL else android.telecom.VideoProfile.STATE_AUDIO_ONLY),
+        )
+        return true
     }
 
     fun setMuted(muted: Boolean) { if (FakeCall.active) return FakeCall.setMuted(muted); service?.setMuted(muted) }

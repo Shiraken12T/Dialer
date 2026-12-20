@@ -128,8 +128,45 @@ class Ringer(private val context: Context) {
         else context.getSystemService(Vibrator::class.java)
     }
 
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val flasher = Flasher(context)
+    private var pattern: LongArray = LongArray(0)
+    private val revibrate = object : Runnable {
+        override fun run() {
+            // Some phones (OxygenOS, HyperOS) cut a repeating vibration when the screen turns on or the
+            // call screen opens: play one round at a time and start the next one ourselves.
+            if (!vibrating) return
+            buzz(pattern)
+            main.postDelayed(this, pattern.sum())
+        }
+    }
+
+    /**
+     * The power button silences a ringing call. Android tells the phone app through onSilenceRinger,
+     * but some phones skip that when the app plays its own ringtone, so the screen turning off is
+     * caught too. It's ignored once the screen could have timed out on its own.
+     */
+    private var ringStartedAt = 0L
+    private var screenReceiver: android.content.BroadcastReceiver? = null
+
+    private fun watchPowerButton() {
+        if (screenReceiver != null) return
+        ringStartedAt = android.os.SystemClock.elapsedRealtime()
+        val timeout = runCatching { android.provider.Settings.System.getLong(context.contentResolver, android.provider.Settings.System.SCREEN_OFF_TIMEOUT) }.getOrDefault(30_000L)
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, i: android.content.Intent) {
+                if (android.os.SystemClock.elapsedRealtime() - ringStartedAt >= timeout - 500) return
+                CallManager.calls.value.firstOrNull { it.phase == CallPhase.INCOMING }?.let { CallManager.silence(it.id) } ?: stop()
+            }
+        }
+        runCatching { context.registerReceiver(r, android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF)) }
+        screenReceiver = r
+    }
+
     fun start(waiting: Boolean, number: String = "") {
         if (ringtone?.isPlaying == true || vibrating) return
+        if (!waiting) watchPowerButton()
+        if (flash && !waiting) flasher.start()
         val am = context.getSystemService(AudioManager::class.java) ?: return
         val mode = am.ringerMode
         if (mode == AudioManager.RINGER_MODE_SILENT) return
@@ -150,22 +187,101 @@ class Ringer(private val context: Context) {
         }
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
-        val pattern = if (waiting) longArrayOf(0, 120, 120, 120, 2000) else longArrayOf(0, 800, 600, 800, 1400)
-        val effect = VibrationEffect.createWaveform(pattern, 0)
+        pattern = if (waiting) longArrayOf(0, 120, 120, 120, 2000) else longArrayOf(0, 800, 600, 800, 1400)
+        vibrating = true
+        main.removeCallbacks(revibrate)
+        revibrate.run()
+    }
+
+    private fun buzz(p: LongArray) {
+        val v = vibrator ?: return
+        // Full strength in vibrate mode: it's the only thing telling you the phone is ringing.
+        val effect = if (v.hasAmplitudeControl()) {
+            VibrationEffect.createWaveform(p, IntArray(p.size) { i -> if (i % 2 == 1) 255 else 0 }, -1)
+        } else VibrationEffect.createWaveform(p, -1)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             v.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_RINGTONE))
         } else {
             @Suppress("DEPRECATION")
             v.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
         }
-        vibrating = true
     }
 
     fun stop() {
         ringtone?.stop()
         ringtone = null
+        main.removeCallbacks(revibrate)
         if (vibrating) vibrator?.cancel()
         vibrating = false
+        flasher.stop()
+        screenReceiver?.let { runCatching { context.unregisterReceiver(it) } }
+        screenReceiver = null
+    }
+
+    companion object {
+        /** Settings > Flash when ringing (mirrored from settings by CallSurfaces). */
+        @Volatile var flash = false
+    }
+}
+
+/** Blinks the camera flash while a call rings. Needs no permission. */
+class Flasher(private val context: Context) {
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val cm by lazy { context.getSystemService(android.hardware.camera2.CameraManager::class.java) }
+    private val torchId: String? by lazy {
+        runCatching {
+            cm?.cameraIdList?.firstOrNull {
+                cm?.getCameraCharacteristics(it)?.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+        }.getOrNull()
+    }
+    private var running = false
+    private var step = 0
+    // on, off, on, long pause
+    private val timings = longArrayOf(120, 120, 120, 700)
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!running) return
+            set(step % 4 == 0 || step % 4 == 2)
+            main.postDelayed(this, timings[step % 4])
+            step++
+        }
+    }
+
+    fun start() {
+        if (running || torchId == null) return
+        running = true
+        step = 0
+        tick.run()
+    }
+
+    fun stop() {
+        if (!running) return
+        running = false
+        main.removeCallbacks(tick)
+        set(false)
+    }
+
+    private fun set(on: Boolean) { runCatching { cm?.setTorchMode(torchId!!, on) } }
+}
+
+/** Short buzzes for call status: answered, ended. */
+object CallBuzz {
+    @Volatile var enabled = true
+
+    fun connected(context: Context) = buzz(context, longArrayOf(0, 60, 80, 60))
+    fun ended(context: Context) = buzz(context, longArrayOf(0, 140))
+
+    private fun buzz(context: Context, p: LongArray) {
+        if (!enabled) return
+        val am = context.getSystemService(AudioManager::class.java)
+        if (am?.ringerMode == AudioManager.RINGER_MODE_SILENT) return
+        val v = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        else context.getSystemService(Vibrator::class.java)
+        if (v?.hasVibrator() != true) return
+        val effect = VibrationEffect.createWaveform(p, -1)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) v.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_COMMUNICATION_REQUEST))
+        else v.vibrate(effect)
     }
 }
 
@@ -216,7 +332,13 @@ class CallNotifier(private val context: Context) {
         else answerIntent(id)
 
     @SuppressLint("MissingPermission")
+    private var last: Triple<CallUi?, Boolean, Boolean>? = null
+
+    /** Re-posts the ongoing notification so its Mute button follows the mic state. */
+    fun refresh() { last?.let { (c, r, q) -> update(c, r, q) } }
+
     fun update(call: CallUi?, ringing: Boolean, quiet: Boolean = false) {
+        last = Triple(call, ringing, quiet)
         if (call == null || call.phase == CallPhase.ENDED) { cancel(); return }
         if (!canNotify()) return
         val title = call.title
@@ -254,6 +376,7 @@ class CallNotifier(private val context: Context) {
                 .setOnlyAlertOnce(true)
                 .setContentIntent(openCall())
                 .addAction(0, "Hang up", action(CallActionReceiver.HANGUP, call.id))
+                .apply { extraActions(call).forEach { (label, pi) -> addAction(0, label, pi) } }
             if (call.connectedAt > 0) b.setUsesChronometer(true).setWhen(call.connectedAt).setShowWhen(true)
             // CallStyle + "promoted ongoing" puts the call in the status-bar call chip / Live
             // Update area on Android 16 and OEM islands (HyperOS, One UI Now Bar). CallStyle needs a
@@ -272,6 +395,7 @@ class CallNotifier(private val context: Context) {
                     .setContentIntent(openCall())
                     .setFullScreenIntent(openCall(), false)
                     .setStyle(NotificationCompat.CallStyle.forOngoingCall(person, action(CallActionReceiver.HANGUP, call.id)))
+                    .apply { extraActions(call).forEach { (label, pi) -> addAction(0, label, pi) } }
                     .apply {
                         if (call.connectedAt > 0) setUsesChronometer(true).setWhen(call.connectedAt).setShowWhen(true)
                         extras.putBoolean("android.requestPromotedOngoing", true)
@@ -281,6 +405,16 @@ class CallNotifier(private val context: Context) {
             }
             if (styled.isFailure) nm.notify(ID_ONGOING, b.build())
         }
+    }
+
+    /** Mute and Hold, next to Hang up, once the call is connected. */
+    private fun extraActions(call: CallUi): List<Pair<String, PendingIntent>> {
+        if (call.phase != CallPhase.ACTIVE && call.phase != CallPhase.HOLDING) return emptyList()
+        val muted = CallManager.audio.value.muted
+        return listOfNotNull(
+            (if (muted) "Unmute" else "Mute") to action(CallActionReceiver.MUTE, call.id),
+            if (call.canHold || call.phase == CallPhase.HOLDING) (if (call.phase == CallPhase.HOLDING) "Resume" else "Hold") to action(CallActionReceiver.HOLD, call.id) else null,
+        )
     }
 
     fun cancel() {
@@ -303,6 +437,8 @@ class CallActionReceiver : BroadcastReceiver() {
             ANSWER -> CallManager.answer(id)
             DECLINE -> CallManager.decline(id)
             HANGUP -> CallManager.hangup(id)
+            MUTE -> CallManager.setMuted(!CallManager.audio.value.muted)
+            HOLD -> CallManager.toggleHold(id)
         }
     }
 
@@ -311,5 +447,7 @@ class CallActionReceiver : BroadcastReceiver() {
         const val ANSWER = "dev.shiraken.aura.ANSWER"
         const val DECLINE = "dev.shiraken.aura.DECLINE"
         const val HANGUP = "dev.shiraken.aura.HANGUP"
+        const val MUTE = "dev.shiraken.aura.MUTE"
+        const val HOLD = "dev.shiraken.aura.HOLD"
     }
 }

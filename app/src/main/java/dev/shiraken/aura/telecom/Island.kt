@@ -127,9 +127,32 @@ object CallSurfaces {
             }
         }
         scope.launch {
+            // Keep the notification's Mute / Unmute label in step with the mic.
+            CallManager.audio.map { it.muted }.distinctUntilChanged().collect { notifier.refresh() }
+        }
+        scope.launch {
             app.container.settings.settings.map { it.flipToSilence to it.raiseToAnswer }.distinctUntilChanged().collect { (flip, raise) ->
                 CallGestures.flipToSilence = flip
                 CallGestures.raiseToAnswer = raise
+            }
+        }
+        scope.launch {
+            app.container.settings.settings.map { it.ringFlash to it.callBuzz }.distinctUntilChanged().collect { (flash, buzz) ->
+                Ringer.flash = flash
+                CallBuzz.enabled = buzz
+            }
+        }
+        scope.launch {
+            // A short buzz when an outgoing call is picked up and when a call ends.
+            var before = emptyMap<Int, CallPhase>()
+            CallManager.calls.collect { list ->
+                val now = list.associate { it.id to it.phase }
+                list.forEach { c ->
+                    val was = before[c.id]
+                    if (c.phase == CallPhase.ACTIVE && (was == CallPhase.DIALING || was == CallPhase.CONNECTING)) CallBuzz.connected(app)
+                }
+                if (before.values.any { it == CallPhase.ACTIVE || it == CallPhase.HOLDING } && now.keys.size < before.keys.size) CallBuzz.ended(app)
+                before = now
             }
         }
         scope.launch {
@@ -357,6 +380,8 @@ fun IslandPill(
     val drag = remember { Animatable(0f) }
     val dragScope = rememberCoroutineScope()
     val c = shown ?: return
+    // Swiping a ringing pill away also silences it (the call keeps ringing on the other side).
+    val ringingNow by androidx.compose.runtime.rememberUpdatedState(if (ringing) c.id else null)
     val accent = when (c.phase) {
         CallPhase.INCOMING, CallPhase.ACTIVE -> Green
         CallPhase.HOLDING -> Amber
@@ -377,7 +402,10 @@ fun IslandPill(
             // Swipe up to tuck the wide pill back into the small island.
             .pointerInput(Unit) {
                 val release: () -> Unit = {
-                    if (drag.value < -14.dp.toPx()) expanded = false
+                    if (drag.value < -14.dp.toPx()) {
+                        expanded = false
+                        ringingNow?.let { CallManager.silence(it) }
+                    }
                     dragScope.launch { drag.animateTo(0f, spring(dampingRatio = 0.45f, stiffness = 500f)) }
                 }
                 detectVerticalDragGestures(onDragEnd = release, onDragCancel = release) { change, dy ->
@@ -470,6 +498,15 @@ fun IslandPill(
                 } else {
                     IslandButton(if (audio.muted) IslandIcons.MicOff else IslandIcons.Mic, if (audio.muted) Color.White else Color.White.copy(alpha = 0.14f), if (audio.muted) Color.Black else Color.White) {
                         CallManager.setMuted(!audio.muted)
+                    }
+                    if (c.canHold || c.phase == CallPhase.HOLDING) {
+                        Spacer(Modifier.width(8.dp))
+                        val held = c.phase == CallPhase.HOLDING
+                        IslandButton(
+                            if (held) AuraIcons.Play else AuraIcons.Pause,
+                            if (held) Color(0xFFFFB020) else Color.White.copy(alpha = 0.14f),
+                            if (held) Color.Black else Color.White,
+                        ) { CallManager.toggleHold(c.id) }
                     }
                     Spacer(Modifier.width(8.dp))
                     IslandButton(IslandIcons.Speaker, if (audio.speaker) Color.White else Color.White.copy(alpha = 0.14f), if (audio.speaker) Color.Black else Color.White) {

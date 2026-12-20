@@ -65,6 +65,7 @@ object AuraIcons {
     }
     val Sliders = icon("sliders") { s("M4 21v-7", "M4 10V3", "M12 21v-9", "M12 8V3", "M20 21v-5", "M20 12V3", "M1 14h6", "M9 8h6", "M17 16h6") }
     val Plus = icon("plus") { s("M12 5v14", "M5 12h14") }
+    val Minus = icon("minus") { s("M5 12h14") }
     val Close = icon("close") { s("M18 6 6 18", "M6 6l12 12") }
     val Check = icon("check") { s("M20 6 9 17l-5-5") }
     val Back = icon("back") { s("M15 18l-6-6 6-6") }
@@ -116,6 +117,11 @@ object AuraIcons {
     val ArrowIn = icon("arrowIn", 2.2f) { s("M17 7 7 17", "M17 17H7V7") }
     val ArrowOut = icon("arrowOut", 2.2f) { s("M7 17 17 7", "M7 7h10v10") }
     val Hash = icon("hash") { s("M4 9h16", "M4 15h16", "M10 3 8 21", "M16 3l-2 18") }
+    val Image = icon("image") { s("M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", circ(9f, 9f, 2f), "M21 15l-3.09-3.09a2 2 0 0 0-2.82 0L6 21") }
+    val Volume = icon("volume") { s("M11 5L6 9H2v6h4l5 4V5z", "M19.07 4.93a10 10 0 0 1 0 14.14", "M15.54 8.46a5 5 0 0 1 0 7.07") }
+    val Headphones = icon("headphones") { s("M3 18v-6a9 9 0 0 1 18 0v6", "M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z", "M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z") }
+    val ChatCall = icon("chatcall") { s("M7.9 20A9 9 0 1 0 4 16.1L2 22Z", "M9.5 9.5c.5 2 2 3.5 4 4l1-1 1.5.8-.4 1.6c-3.4-.2-6.3-3.1-6.5-6.5l1.6-.4.8 1.5z") }
+    val VideoOff = icon("videooff") { s("M23 7l-7 5 7 5V7z", "M3 5h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z", "M1 1l22 22") }
     val Grid = icon("grid") { s("M3 3h7v7H3z", "M14 3h7v7h-7z", "M3 14h7v7H3z", "M14 14h7v7h-7z") }
     val Rotate = icon("rotate") { s("M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8", "M21 3v5h-5") }
     val Record = icon("record") { s(circ(12f, 12f, 10f)); f(circ(12f, 12f, 5f)) }

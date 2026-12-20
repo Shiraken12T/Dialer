@@ -79,6 +79,10 @@ data class Settings(
     val quickReplies: List<String> = DEFAULT_QUICK_REPLIES,
     /** Turn a ringing phone face down to silence it. */
     val flipToSilence: Boolean = true,
+    /** Blink the camera flash while a call rings. */
+    val ringFlash: Boolean = false,
+    /** A short buzz when a call you made is answered, and when a call ends. */
+    val callBuzz: Boolean = true,
     /** Raise a ringing phone to your ear to answer. Off by default: it can answer by accident. */
     val raiseToAnswer: Boolean = false,
     /** A notification on contacts' birthdays, at 9 AM. */
@@ -86,6 +90,8 @@ data class Settings(
     /** Typed on the dial pad, opens private contacts (after the screen lock check). */
     val privateCode: String = DEFAULT_PRIVATE_CODE,
     val spamAction: SpamAction = SpamAction.WARN,
+    /** Where the buttons sit on the in-call screen. */
+    val callButtons: CallButtonLayout = CallButtonLayout.DEFAULT,
     val autoRecord: Boolean = false,
     val callMeDelay: Int = 5,
     val voicemailNumber: String = "",
@@ -115,10 +121,13 @@ class SettingsRepository(private val context: Context) {
         val speedDial = stringPreferencesKey("speedDial")
         val quickReplies = stringPreferencesKey("quickReplies")
         val flipToSilence = booleanPreferencesKey("flipToSilence")
+        val ringFlash = booleanPreferencesKey("ringFlash")
+        val callBuzz = booleanPreferencesKey("callBuzz")
         val raiseToAnswer = booleanPreferencesKey("raiseToAnswer")
         val birthdayReminders = booleanPreferencesKey("birthdayReminders")
         val privateCode = stringPreferencesKey("privateCode")
         val spamAction = stringPreferencesKey("spamAction")
+        val callButtons = stringPreferencesKey("callButtons")
         val onboarded = booleanPreferencesKey("onboarded")
         val island = booleanPreferencesKey("island")
         val islandAsked = booleanPreferencesKey("islandAsked")
@@ -165,9 +174,12 @@ class SettingsRepository(private val context: Context) {
         }.toMap(),
         quickReplies = p[K.quickReplies]?.split('\n')?.filter { it.isNotBlank() } ?: DEFAULT_QUICK_REPLIES,
         flipToSilence = p[K.flipToSilence] ?: true,
+        ringFlash = p[K.ringFlash] ?: false,
+        callBuzz = p[K.callBuzz] ?: true,
         raiseToAnswer = p[K.raiseToAnswer] ?: false,
         birthdayReminders = p[K.birthdayReminders] ?: true,
         spamAction = p.enum(K.spamAction, SpamAction.WARN),
+        callButtons = CallButtonLayout.decode(p[K.callButtons]),
         privateCode = p[K.privateCode]?.takeIf(::isValidSecretCode) ?: DEFAULT_PRIVATE_CODE,
         onboarded = p[K.onboarded] ?: false,
         island = p[K.island] ?: true,
@@ -235,10 +247,13 @@ class SettingsRepository(private val context: Context) {
             p[K.backupAuto] = n.backupAuto
             p[K.speedDial] = n.speedDial.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}=${it.value}" }
             p[K.flipToSilence] = n.flipToSilence
+            p[K.ringFlash] = n.ringFlash
+            p[K.callBuzz] = n.callBuzz
             p[K.raiseToAnswer] = n.raiseToAnswer
             p[K.birthdayReminders] = n.birthdayReminders
             p[K.privateCode] = n.privateCode
             p[K.spamAction] = n.spamAction.name
+            p[K.callButtons] = n.callButtons.encode()
             p[K.quickReplies] = n.quickReplies.joinToString("\n") { it.replace('\n', ' ') }
         }
     }

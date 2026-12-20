@@ -204,7 +204,15 @@ fun SettingsScreen(vm: AppViewModel, settings: Settings, nav: NavController) {
                         onSelect = { a -> update { it.copy(spamAction = a) } })
                 }
                 RowDivider()
+                NavRow("Call screen buttons", "Move, swap or hide the buttons during a call", AuraIcons.Grid) { nav.navigate(Routes.CALL_BUTTONS) }
+                RowDivider()
                 NavRow("Quick replies", "${settings.quickReplies.size} messages for declining a call", AuraIcons.Message) { nav.navigate(Routes.QUICK_REPLIES) }
+                RowDivider()
+                SettingRow("Flash when ringing", subtitle = "Blink the camera flash for incoming calls", icon = AuraIcons.Zap,
+                    trailing = { AuraSwitch(settings.ringFlash, { v -> update { it.copy(ringFlash = v) } }) })
+                RowDivider()
+                SettingRow("Call vibrations", subtitle = "A short buzz when your call is answered and when a call ends", icon = AuraIcons.Vibrate,
+                    trailing = { AuraSwitch(settings.callBuzz, { v -> update { it.copy(callBuzz = v) } }) })
                 RowDivider()
                 SettingRow("Flip to silence", subtitle = "Turn a ringing phone face down to stop the ringing", icon = AuraIcons.Rotate,
                     trailing = { AuraSwitch(settings.flipToSilence, { v -> update { it.copy(flipToSilence = v) } }) })

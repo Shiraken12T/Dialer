@@ -90,11 +90,16 @@ fun OnboardingScreen(onDone: () -> Unit) {
     }
     // The overlay permission is granted in system settings, so re-check whenever we come back.
     var overlay by remember { mutableStateOf(IslandController.canOverlay(context)) }
+    // Android 14+: showing the call screen over the lock screen needs "full-screen notifications".
+    fun canFullScreen() = Build.VERSION.SDK_INT < 34 ||
+        context.getSystemService(android.app.NotificationManager::class.java)?.canUseFullScreenIntent() != false
+    var fullScreen by remember { mutableStateOf(canFullScreen()) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycle) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
             if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 overlay = IslandController.canOverlay(context)
+                fullScreen = canFullScreen()
                 isDefault = TelecomHelper.isDefaultDialer(context)
                 tick++
                 IslandController.recheck()
@@ -153,6 +158,20 @@ fun OnboardingScreen(onDone: () -> Unit) {
                     iconTint = if (granted) c.success else c.accent,
                     onClick = { permLauncher.launch(allPermissions) },
                     trailing = { if (granted) Icon(AuraIcons.Check, tint = c.success) else Icon(AuraIcons.ChevronRight, tint = c.textFaint) },
+                )
+                if (Build.VERSION.SDK_INT >= 34) SettingRow(
+                    "Full-screen incoming calls",
+                    subtitle = if (fullScreen) "Allowed — calls ring full screen, even when locked" else "Allow full-screen notifications so calls show over the lock screen",
+                    icon = AuraIcons.Monitor,
+                    iconTint = if (fullScreen) c.success else c.accent,
+                    onClick = if (fullScreen) null else ({
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:${context.packageName}")),
+                            )
+                        }
+                    }),
+                    trailing = { if (fullScreen) Icon(AuraIcons.Check, tint = c.success) else Icon(AuraIcons.ChevronRight, tint = c.textFaint) },
                 )
                 SettingRow(
                     "Call island",

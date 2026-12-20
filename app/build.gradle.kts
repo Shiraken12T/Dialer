@@ -13,7 +13,7 @@ android {
         minSdk = 29
         targetSdk = 35
         // Bump versionName for each GitHub release; versionCode follows it (1.2.3 -> 10203).
-        versionName = "1.0.7"
+        versionName = "1.0.8"
         versionCode = versionName!!.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
         vectorDrawables { useSupportLibrary = true }
     }
@@ -67,6 +67,8 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.graphics)
+    // Contact name fonts, fetched on the phone through Google Play services (nothing bundled).
+    implementation(libs.compose.ui.text.google.fonts)
     implementation(libs.compose.foundation)
     implementation(libs.compose.animation)
     implementation(libs.compose.ui.tooling.preview)
